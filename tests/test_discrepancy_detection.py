@@ -191,9 +191,7 @@ def test_non_finite_fact_value_rejected() -> None:
 def test_boolean_fact_value_rejected(value: bool) -> None:
     # Construction raises before detect_numeric_discrepancies can group the fact.
     with pytest.raises(ValueError, match="fact value"):
-        detect_numeric_discrepancies(
-            [FactRecord("metric", "entity", "2024", value, "ev-a")]
-        )
+        detect_numeric_discrepancies([FactRecord("metric", "entity", "2024", value, "ev-a")])
 
 
 def test_discrepancy_id_injective_for_colon_entity_refs() -> None:

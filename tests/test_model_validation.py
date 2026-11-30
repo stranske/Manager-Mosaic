@@ -307,7 +307,8 @@ def test_fact_record_rejects_boolean_value(value: Any) -> None:
     with pytest.raises(ValueError, match="fact value"):
         FactRecord("performance.net_irr", "fund:demo", "2025Q1", value, "bool-evidence")
     for control in (0, 1, 0.5):
-        assert FactRecord("performance.net_irr", "fund:demo", "2025Q1", control, "ev").value == control
+        record = FactRecord("performance.net_irr", "fund:demo", "2025Q1", control, "ev")
+        assert record.value == control
 
 
 @pytest.mark.parametrize("basis", [None, "parser", "manual", "false", True, [], {}])
