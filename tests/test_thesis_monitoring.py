@@ -282,3 +282,5 @@ def test_thesis_claim_rejects_non_finite_threshold(threshold: float) -> None:
 def test_thesis_claim_rejects_boolean_threshold(threshold: bool) -> None:
     with pytest.raises(ValueError, match="threshold"):
         _irr_min_claim(threshold=threshold)
+    for control in (0, 1, 0.5, -1, -0.5):
+        assert _irr_min_claim(threshold=control).threshold == control

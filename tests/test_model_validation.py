@@ -306,7 +306,7 @@ def test_fact_provenance_legacy_constructor_defaults_to_unknown() -> None:
 def test_fact_record_rejects_boolean_value(value: Any) -> None:
     with pytest.raises(ValueError, match="fact value"):
         FactRecord("performance.net_irr", "fund:demo", "2025Q1", value, "bool-evidence")
-    for control in (0, 1, 0.5):
+    for control in (0, 1, 0.5, -1, -0.5):
         record = FactRecord("performance.net_irr", "fund:demo", "2025Q1", control, "ev")
         assert record.value == control
 
