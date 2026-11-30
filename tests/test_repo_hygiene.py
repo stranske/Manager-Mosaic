@@ -4,6 +4,7 @@ import ast
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +53,34 @@ def test_product_contract_documents_core_functions() -> None:
     contents = contract.read_text(encoding="utf-8")
     for core_function in range(1, 7):
         assert f"CF-{core_function}" in contents
+
+
+def test_product_contract_cf6_command_is_executable() -> None:
+    contract = (REPO_ROOT / "docs" / "PRODUCT_CONTRACT.md").read_text(encoding="utf-8")
+    match = re.search(
+        r"\|\s*CF-6\s*\|[^|]*\|\s*`([^`]+)`",
+        contract,
+    )
+    assert match, "CF-6 entry point must be documented in docs/PRODUCT_CONTRACT.md"
+    command_template = match.group(1)
+    assert "--repo" in command_template, "CF-6 command must include --repo"
+    fixtures = [
+        ("tests/fixtures/backplane/valid_evidence_object.json", 0),
+        ("tests/fixtures/backplane/invalid_evidence_object_missing_excerpt.json", 1),
+    ]
+    for fixture_path, expected_code in fixtures:
+        command_line = command_template.replace("<fixture>", fixture_path)
+        args = command_line.split()
+        result = subprocess.run(
+            [sys.executable, *args],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        combined = result.stdout + result.stderr
+        assert "arguments are required" not in combined.lower(), combined
+        assert result.returncode == expected_code, combined
 
 
 def test_public_contract_entrypoints_have_audited_dispositions() -> None:
