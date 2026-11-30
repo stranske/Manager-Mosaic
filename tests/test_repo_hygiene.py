@@ -83,6 +83,8 @@ def test_product_contract_cf6_command_is_executable() -> None:
         combined = result.stdout + result.stderr
         assert "arguments are required" not in combined.lower(), combined
         assert result.returncode == expected_code, combined
+        if expected_code == 1:
+            assert "excerpt" in combined.lower(), combined
 
 
 def test_public_contract_entrypoints_have_audited_dispositions() -> None:
