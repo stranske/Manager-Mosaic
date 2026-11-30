@@ -187,6 +187,14 @@ def test_non_finite_fact_value_rejected() -> None:
         FactRecord("metric", "entity", "2024", math.nan, "ev-a")
 
 
+@pytest.mark.parametrize("value", [True, False], ids=["true", "false"])
+def test_boolean_fact_value_rejected(value: bool) -> None:
+    # Construction raises before detect_numeric_discrepancies can group the fact,
+    # so no Discrepancy is produced for a boolean-valued fact.
+    with pytest.raises(ValueError, match=f"fact value must be a finite number, got {value}"):
+        FactRecord("metric", "entity", "2024", value, "ev-a")
+
+
 def test_discrepancy_id_injective_for_colon_entity_refs() -> None:
     left = [
         FactRecord("a", "b:c", "d", 1.0, "ev-1"),

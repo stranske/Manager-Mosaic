@@ -37,6 +37,8 @@ class ThesisClaim:
         _require_non_blank_id("claim_id", self.claim_id)
         _require_non_blank_id("entity_ref", self.entity_ref)
         _require_non_blank_id("fact_key", self.fact_key)
+        if isinstance(self.threshold, bool):
+            raise ValueError(f"threshold must be a finite number, got {self.threshold!r}")
         if not math.isfinite(self.threshold):
             raise ValueError(f"threshold must be finite, got {self.threshold!r}")
 

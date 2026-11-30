@@ -54,6 +54,8 @@ class FactRecord:
                 f"unsupported fact basis: {self.basis!r}; "
                 f"expected one of {', '.join(repr(basis) for basis in FACT_BASES)}"
             )
+        if isinstance(self.value, bool):
+            raise ValueError(f"fact value must be a finite number, got {self.value!r}")
         if not math.isfinite(self.value):
             raise ValueError(f"fact value must be finite, got {self.value!r}")
 
