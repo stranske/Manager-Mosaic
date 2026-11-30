@@ -71,6 +71,8 @@ def test_product_contract_cf6_command_is_executable() -> None:
     for fixture_path, expected_code in fixtures:
         command_line = command_template.replace("<fixture>", fixture_path)
         args = command_line.split()
+        if args and args[0] in {"python3", "python"}:
+            args = args[1:]
         result = subprocess.run(
             [sys.executable, *args],
             cwd=REPO_ROOT,
