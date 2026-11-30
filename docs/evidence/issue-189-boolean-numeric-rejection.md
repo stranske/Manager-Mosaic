@@ -52,3 +52,19 @@ python3 -m pytest -q --no-cov -p no:rerunfailures tests/test_model_validation.py
 (`-p no:rerunfailures` only works around the sandbox blocking that
 plugin's localhost socket; the issue's canonical command is the same
 three files with `-q --no-cov`.)
+
+## Deliberate break
+
+Reverting the two `isinstance(..., bool)` guards (in
+`FactRecord.__post_init__` and `ThesisClaim.__post_init__`) restores the
+RED behaviour above: boolean facts and thresholds construct, so
+`test_fact_record_rejects_boolean_value`,
+`test_thesis_claim_rejects_boolean_threshold` and
+`test_boolean_fact_value_rejected` fail because no `ValueError` is
+raised. The boolean tests assert the exact messages
+(`fact value must be a finite number, got True/False` and
+`threshold must be a finite number, got True/False`), so they also fail
+if a guard raises with a message that does not name its field. Restoring
+the guards returns the suite to GREEN; integer and float controls
+(`0`, `1`, `0.5`, negatives, with their original types preserved) still
+construct.

@@ -280,7 +280,9 @@ def test_thesis_claim_rejects_non_finite_threshold(threshold: float) -> None:
 
 @pytest.mark.parametrize("threshold", [True, False], ids=["true", "false"])
 def test_thesis_claim_rejects_boolean_threshold(threshold: bool) -> None:
-    with pytest.raises(ValueError, match="threshold"):
+    with pytest.raises(ValueError, match=f"threshold must be a finite number, got {threshold}"):
         _irr_min_claim(threshold=threshold)
     for control in (0, 1, 0.5, -1, -0.5):
-        assert _irr_min_claim(threshold=control).threshold == control
+        claim = _irr_min_claim(threshold=control)
+        assert claim.threshold == control
+        assert type(claim.threshold) is type(control)
