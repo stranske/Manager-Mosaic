@@ -4,6 +4,24 @@ Every source of manager communication says something about the same investment. 
 
 Created 2026-09-04 on the owner's decision, after an inventory of the work environment found the nearest existing tool to be phase one only: a hand-edited data file rendered to a single page, with no comparable synthesis view yet.
 
+## Import run folders
+
+Install the package (`pip install -e .`) and run `mosaic-import` across one or more run folders for a single fund:
+
+```bash
+mosaic-import <run_a> <run_b> --output <dir>
+```
+
+The command prints `{"discrepancies": ..., "facts": ..., "groups": ...}` as one JSON line and exits `0` (or `2` with the error on stderr when input validation fails).
+
+- **Input:** Each run folder holds `facts.json` (`schema_version: "fact-set/v1"`, a non-empty `producer`, and a `facts` list) plus `source/<file>` whose SHA-256 matches `evidence.source_id` (and `document_id == "document:" + source_id`). Supported term: `fees.management_fee_rate` (`ratio_per_year`).
+- **Outputs:** Four deterministic outputs under `<dir>` (no absolute paths in the written JSON):
+  1. `mosaic-records.jsonl` — `mosaic-core/v1` `fact` records (`asserted` or `superseded`) followed by `discrepancy` records; each line is JSON with sorted keys and the file ends with a trailing newline.
+  2. `render-store.json` — `render-store/v1` store with periods, latest-statement mentions, verbatim `evidence` in `src`, thesis summary, and documents; serialized with sorted keys and a trailing newline.
+  3. `document-paths.json` — maps each `source_id` to `source/<sha256><suffix>`; sorted keys and a trailing newline.
+  4. `source/<sha256><suffix>` — verbatim binary copies of each cited source file (not JSON; byte-for-byte from the run folder).
+- **Comparison rule:** Facts are grouped by `(entity_ref, ontology_key)` into per-`(producer, document_id)` statements ordered by contiguous `step` (`0, 1, ...`, or a single unstepped fact). Each producer keeps its greatest `as_of` statement (ties break by `document_id` sorting last); older statements are marked `superseded` and omitted from `render-store.json` and discrepancies. A group emits one `numeric_delta` discrepancy when any two producers' latest value lists differ in length or fail `math.isclose(..., rel_tol=1e-9, abs_tol=1e-12)`. Units are never rescaled.
+
 ## What it is and is not
 
 - **It is** the fact, evidence, entity, period, theme, thesis and gap model, its validator, discrepancy detection, and thesis monitoring.
