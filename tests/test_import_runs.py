@@ -456,6 +456,30 @@ def test_refusals_name_the_fact(
         assert bad_var_id in captured.err
 
 
+def test_noncanonical_entity_ref_is_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name="noncanonical_entity_ref",
+        producer="stranske/Doc-Lineage",
+        source_filename="doc.pdf",
+        source_bytes=b"management fee source",
+        fact_specs=[{"entity_ref": "Summit Arc", "value": 0.0125, "as_of": "2024-06-30"}],
+    )
+    facts_path = run_dir / "facts.json"
+    output_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match="entity_ref") as error:
+        load_fact_file(run_dir)
+    assert str(facts_path) in str(error.value)
+    assert facts[0]["variable_id"] in str(error.value)
+
+    assert main([str(run_dir), "--output", str(output_dir)]) == 2
+    assert capsys.readouterr().err.strip() == str(error.value)
+    assert not output_dir.exists()
+
+
 def test_render_store_layout(tmp_path: Path) -> None:
     run_a, run_b, sha_a, sha_b, input_facts = _build_two_producer_runs(tmp_path)
     out_dir = tmp_path / "out"

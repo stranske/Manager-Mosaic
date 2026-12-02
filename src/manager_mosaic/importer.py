@@ -35,6 +35,7 @@ _REQUIRED_FACT_FIELDS: tuple[str, ...] = (
     "evidence",
 )
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ENTITY_REF_RE = re.compile(r"[a-z0-9_]+:[a-z0-9][a-z0-9_.:-]*")
 
 
 class FactFileError(ValueError):
@@ -200,9 +201,13 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
             )
 
         entity_ref = raw_fact["entity_ref"]
-        if not isinstance(entity_ref, str) or not entity_ref.strip():
+        if not isinstance(entity_ref, str) or not _ENTITY_REF_RE.fullmatch(entity_ref):
             raise FactFileError(
-                _format_fact_error(facts_path, variable_id, "entity_ref must be a non-empty string")
+                _format_fact_error(
+                    facts_path,
+                    variable_id,
+                    f"entity_ref must be a canonical namespaced ID, got {entity_ref!r}",
+                )
             )
         if seen_entity_ref is None:
             seen_entity_ref = entity_ref
