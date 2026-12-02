@@ -259,6 +259,14 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
             )
 
         evidence = raw_fact["evidence"]
+        # Evidence can contain extension fields that the schema does not validate
+        # and that the render store carries through unchanged.
+        try:
+            json.dumps(evidence, allow_nan=False)
+        except ValueError as exc:
+            raise FactFileError(
+                _format_fact_error(facts_path, variable_id, "evidence contains a non-finite number")
+            ) from exc
         if isinstance(evidence, dict) and evidence.get("fact_ref") != variable_id:
             raise FactFileError(
                 _format_fact_error(

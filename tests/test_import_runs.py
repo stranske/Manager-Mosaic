@@ -855,6 +855,33 @@ def test_oversized_integer_value_raises_fact_file_error(
     assert not out_dir.exists()
 
 
+def test_out_of_range_number_in_evidence_raises_fact_file_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name="overflowing_evidence",
+        producer="stranske/Doc-Lineage",
+        source_filename="doc.pdf",
+        source_bytes=b"source bytes",
+        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30"}],
+    )
+    facts_path = run_dir / "facts.json"
+    payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    payload["facts"][0]["evidence"]["locator"]["offset"] = "overflow"
+    facts_path.write_text(json.dumps(payload).replace('"overflow"', "1e1000"), encoding="utf-8")
+
+    with pytest.raises(FactFileError, match="evidence contains a non-finite number") as error:
+        load_fact_file(run_dir)
+    assert str(facts_path) in str(error.value)
+    assert facts[0]["variable_id"] in str(error.value)
+
+    out_dir = tmp_path / "out"
+    assert main([str(run_dir), "--output", str(out_dir)]) == 2
+    assert facts[0]["variable_id"] in capsys.readouterr().err
+    assert not out_dir.exists()
+
+
 def test_conflicting_evidence_id_across_runs_raises_fact_file_error(tmp_path: Path) -> None:
     shared_evidence_id = "ev:shared:conflict"
     run_a, _, facts_a = _build_run_folder(
