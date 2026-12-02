@@ -79,25 +79,19 @@ def _format_fact_error(facts_path: Path | str, variable_id: Any, message: str) -
 
 def _validate_statement_steps(
     bucket: Sequence[dict[str, Any]],
-    facts_path: Path | str,
 ) -> list[dict[str, Any]]:
     has_steps = [("step" in fact and fact["step"] is not None) for fact in bucket]
     if len(bucket) == 1 and not has_steps[0]:
         return list(bucket)
 
     if not all(has_steps):
-        first_var = next(
-            (
-                fact.get("variable_id")
-                for fact, has_step in zip(bucket, has_steps, strict=True)
-                if not has_step
-            ),
-            bucket[0].get("variable_id"),
+        bad_fact = next(
+            fact for fact, has_step in zip(bucket, has_steps, strict=True) if not has_step
         )
         raise FactFileError(
             _format_fact_error(
-                facts_path,
-                first_var,
+                bad_fact.get("_facts_path", "<facts>"),
+                bad_fact.get("variable_id"),
                 "statement mixes stepped and unstepped facts or repeats an unstepped fact",
             )
         )
@@ -107,7 +101,7 @@ def _validate_statement_steps(
         if isinstance(step, bool) or not isinstance(step, int) or step < 0:
             raise FactFileError(
                 _format_fact_error(
-                    facts_path,
+                    fact.get("_facts_path", "<facts>"),
                     fact.get("variable_id"),
                     f"step must be a non-negative integer, got {step!r}",
                 )
@@ -118,16 +112,13 @@ def _validate_statement_steps(
     expected_steps = list(range(len(ordered)))
     if actual_steps != expected_steps:
         bad_fact = next(
-            (
-                fact
-                for fact, expected in zip(ordered, expected_steps, strict=True)
-                if int(fact["step"]) != expected
-            ),
-            ordered[0],
+            fact
+            for fact, expected in zip(ordered, expected_steps, strict=True)
+            if int(fact["step"]) != expected
         )
         raise FactFileError(
             _format_fact_error(
-                facts_path,
+                bad_fact.get("_facts_path", "<facts>"),
                 bad_fact.get("variable_id"),
                 f"statement steps must be contiguous 0..{len(ordered) - 1}, got {actual_steps}",
             )
@@ -320,7 +311,7 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
         buckets.setdefault(key, []).append(fact)
 
     for bucket in buckets.values():
-        ordered = _validate_statement_steps(bucket, facts_path)
+        ordered = _validate_statement_steps(bucket)
         as_of_values = {fact["as_of"] for fact in ordered}
         if len(as_of_values) > 1:
             raise FactFileError(
@@ -352,8 +343,8 @@ def latest_statements(
     for (entity_ref, ontology_key, producer, document_id), bucket in sorted(
         statement_buckets.items()
     ):
-        facts_path = bucket[0].get("_facts_path", "<facts>")
-        ordered = _validate_statement_steps(bucket, facts_path)
+        ordered = _validate_statement_steps(bucket)
+        facts_path = ordered[0].get("_facts_path", "<facts>")
         as_of_values = {fact["as_of"] for fact in ordered}
         if len(as_of_values) > 1:
             raise FactFileError(

@@ -480,6 +480,37 @@ def test_noncanonical_entity_ref_is_rejected(
     assert not output_dir.exists()
 
 
+def test_duplicate_step_across_runs_names_the_offending_fact_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_a, _, _ = _build_run_folder(
+        tmp_path,
+        name="first_run",
+        producer="stranske/Doc-Lineage",
+        source_filename="doc.pdf",
+        source_bytes=b"shared management fee source",
+        fact_specs=[{"value": 0.0175, "as_of": "2024-06-30", "step": 0}],
+    )
+    run_b, _, facts_b = _build_run_folder(
+        tmp_path,
+        name="duplicate_step_run",
+        producer="stranske/Doc-Lineage",
+        source_filename="doc.pdf",
+        source_bytes=b"shared management fee source",
+        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30", "step": 0}],
+    )
+    output_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match="statement steps must be contiguous") as error:
+        import_runs([run_a, run_b], output_dir)
+    assert str(run_b / "facts.json") in str(error.value)
+    assert facts_b[0]["variable_id"] in str(error.value)
+
+    assert main([str(run_a), str(run_b), "--output", str(output_dir)]) == 2
+    assert capsys.readouterr().err.strip() == str(error.value)
+    assert not output_dir.exists()
+
+
 def test_render_store_layout(tmp_path: Path) -> None:
     run_a, run_b, sha_a, sha_b, input_facts = _build_two_producer_runs(tmp_path)
     out_dir = tmp_path / "out"
