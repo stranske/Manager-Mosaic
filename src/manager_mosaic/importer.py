@@ -323,6 +323,12 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
                     )
                 )
 
+        step_label = raw_fact.get("step_label")
+        if step_label is not None and not isinstance(step_label, str):
+            raise FactFileError(
+                _format_fact_error(facts_path, variable_id, "step_label must be a string")
+            )
+
         enriched = dict(raw_fact)
         enriched["producer"] = producer
         enriched["_source_path"] = source_by_sha[source_id]

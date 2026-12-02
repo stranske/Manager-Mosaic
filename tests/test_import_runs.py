@@ -458,6 +458,32 @@ def test_refusals_name_the_fact(
         assert bad_var_id in captured.err
 
 
+def test_non_string_step_label_is_refused_before_writing_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name="invalid_step_label",
+        producer="stranske/Doc-Lineage",
+        source_filename="agreement.pdf",
+        source_bytes=b"agreement bytes",
+        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30", "step": 0, "step_label": "1e400"}],
+    )
+    facts_path = run_dir / "facts.json"
+    raw_facts = facts_path.read_text(encoding="utf-8")
+    facts_path.write_text(
+        raw_facts.replace('"step_label": "1e400"', '"step_label": 1e400'), encoding="utf-8"
+    )
+    out_dir = tmp_path / "out"
+
+    assert main([str(run_dir), "--output", str(out_dir)]) == 2
+    error = capsys.readouterr().err
+    assert str(facts_path) in error
+    assert facts[0]["variable_id"] in error
+    assert "step_label must be a string" in error
+    assert not out_dir.exists()
+
+
 def test_noncanonical_entity_ref_is_rejected(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
