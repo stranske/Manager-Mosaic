@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
@@ -745,3 +747,258 @@ def test_additional_refusals_and_edge_cases(
         render_store["entries"][0]["mentions"][0]["text"]
         == "0.01 ratio_per_year, stated by stranske/Doc-Lineage"
     )
+
+
+def test_invalid_utf8_facts_json_raises_fact_file_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir = tmp_path / "bad_utf8"
+    run_dir.mkdir()
+    (run_dir / "source").mkdir()
+    (run_dir / "facts.json").write_bytes(b"\xff\xfe not utf-8")
+    out_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match="facts.json"):
+        load_fact_file(run_dir)
+    assert main([str(run_dir), "--output", str(out_dir)]) == 2
+    assert "facts.json" in capsys.readouterr().err
+    assert not out_dir.exists()
+
+
+def test_nan_in_evidence_confidence_raises_fact_file_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source_bytes = b"nan-confidence-source"
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    var_id = _make_var_id("nan-conf")
+    run_dir = tmp_path / "nan_confidence"
+    source_dir = run_dir / "source"
+    source_dir.mkdir(parents=True)
+    (source_dir / "doc.pdf").write_bytes(source_bytes)
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Doc-Lineage",
+        "dictionary_version": "1",
+        "facts": [
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": var_id,
+                "ontology_key": "fees.management_fee_rate",
+                "entity_ref": FUND_REF,
+                "document_id": f"document:{source_sha}",
+                "status": "asserted",
+                "value": 0.0125,
+                "unit": "ratio_per_year",
+                "as_of": "2024-06-30",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:nan",
+                    "fact_ref": var_id,
+                    "source_id": source_sha,
+                    "method": "text",
+                    "excerpt": "fee text",
+                    "locator": {"page": 0},
+                    "confidence": float("nan"),
+                },
+                "provenance": {"document": {}, "mirror": {}},
+            }
+        ],
+    }
+    (run_dir / "facts.json").write_text(
+        json.dumps(payload, indent=2, allow_nan=True) + "\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+
+    facts_path = run_dir / "facts.json"
+    with pytest.raises(FactFileError, match="non-standard JSON constant") as exc_info:
+        load_fact_file(run_dir)
+    assert str(facts_path) in str(exc_info.value)
+    assert main([str(run_dir), "--output", str(out_dir)]) == 2
+    assert "facts.json" in capsys.readouterr().err
+    assert not out_dir.exists()
+
+
+def test_oversized_integer_value_raises_fact_file_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source_bytes = b"big-int-source"
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    var_id = _make_var_id("big-int")
+    huge_int = "1" + "0" * 5000
+    run_dir = tmp_path / "huge_int"
+    source_dir = run_dir / "source"
+    source_dir.mkdir(parents=True)
+    (source_dir / "doc.pdf").write_bytes(source_bytes)
+    facts_json = (
+        '{"schema_version":"fact-set/v1","producer":"stranske/Doc-Lineage",'
+        '"dictionary_version":"1","facts":[{"schema_version":"tracked-variable/v1",'
+        f'"variable_id":"{var_id}","ontology_key":"fees.management_fee_rate",'
+        f'"entity_ref":"{FUND_REF}","document_id":"document:{source_sha}",'
+        '"status":"asserted",'
+        f'"value":{huge_int},'
+        '"unit":"ratio_per_year","as_of":"2024-06-30",'
+        f'"evidence":{{"schema_version":"evidence-object/v1","evidence_id":"ev:big",'
+        f'"fact_ref":"{var_id}","source_id":"{source_sha}","method":"text",'
+        '"excerpt":"fee","locator":{"page":0}}},'
+        '"provenance":{"document":{},"mirror":{}}}]}'
+    )
+    (run_dir / "facts.json").write_text(facts_json + "\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+
+    facts_path = run_dir / "facts.json"
+    with pytest.raises(FactFileError, match="invalid JSON") as exc_info:
+        load_fact_file(run_dir)
+    assert str(facts_path) in str(exc_info.value)
+    assert main([str(run_dir), "--output", str(out_dir)]) == 2
+    assert "facts.json" in capsys.readouterr().err
+    assert not out_dir.exists()
+
+
+def test_conflicting_evidence_id_across_runs_raises_fact_file_error(tmp_path: Path) -> None:
+    shared_evidence_id = "ev:shared:conflict"
+    run_a, _, facts_a = _build_run_folder(
+        tmp_path,
+        name="evidence_a",
+        producer="stranske/Doc-Lineage",
+        source_filename="a.pdf",
+        source_bytes=b"evidence-a-bytes",
+        fact_specs=[
+            {
+                "value": 0.0125,
+                "as_of": "2024-06-30",
+                "evidence_id": shared_evidence_id,
+                "excerpt": "excerpt A",
+            }
+        ],
+    )
+    run_b, _, facts_b = _build_run_folder(
+        tmp_path,
+        name="evidence_b",
+        producer="stranske/Inv-Man-Intake",
+        source_filename="b.pdf",
+        source_bytes=b"evidence-b-bytes",
+        fact_specs=[
+            {
+                "value": 0.0125,
+                "as_of": "2026-03-04",
+                "evidence_id": shared_evidence_id,
+                "excerpt": "excerpt B",
+            }
+        ],
+    )
+    out_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match=shared_evidence_id) as exc_info:
+        import_runs([run_a, run_b], out_dir)
+    error_text = str(exc_info.value)
+    assert str(run_a / "facts.json") in error_text
+    assert str(run_b / "facts.json") in error_text
+    assert facts_a[0]["variable_id"] in error_text
+    assert facts_b[0]["variable_id"] in error_text
+    assert not out_dir.exists()
+
+
+def test_symlinked_output_source_dir_raises_without_writing(tmp_path: Path) -> None:
+    run_a, run_b, _, _, _ = _build_two_producer_runs(tmp_path)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    escape_dir = tmp_path / "escape"
+    escape_dir.mkdir()
+    os.symlink(escape_dir, out_dir / "source")
+
+    with pytest.raises(FactFileError, match="symlink"):
+        import_runs([run_a, run_b], out_dir)
+    assert not (escape_dir / "mosaic-records.jsonl").exists()
+
+
+def test_symlinked_destination_file_raises_without_writing(tmp_path: Path) -> None:
+    run_a, _, sha_a, _, _ = _build_two_producer_runs(tmp_path)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    source_dir = out_dir / "source"
+    source_dir.mkdir()
+    os.symlink(tmp_path / "elsewhere.pdf", source_dir / f"{sha_a}.pdf")
+    (tmp_path / "elsewhere.pdf").write_bytes(b"x")
+
+    with pytest.raises(FactFileError, match="symlink"):
+        import_runs([run_a], out_dir)
+    assert not (out_dir / "mosaic-records.jsonl").exists()
+
+
+def test_source_bytes_change_at_copy_time_raises_fact_file_error(tmp_path: Path) -> None:
+    source_bytes = b"stable-at-index-time"
+    run_a, _, _ = _build_run_folder(
+        tmp_path,
+        name="tamper_run",
+        producer="stranske/Doc-Lineage",
+        source_filename="tamper.pdf",
+        source_bytes=source_bytes,
+        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30"}],
+    )
+    source_file = run_a / "source" / "tamper.pdf"
+    out_dir = tmp_path / "out"
+    original_read_bytes = Path.read_bytes
+
+    def _read_bytes_maybe_tampered(self: Path) -> bytes:
+        if self == source_file:
+            return b"tampered-after-load"
+        return original_read_bytes(self)
+
+    with (
+        patch.object(Path, "read_bytes", _read_bytes_maybe_tampered),
+        pytest.raises(FactFileError, match="SHA-256"),
+    ):
+        import_runs([run_a], out_dir)
+    assert not (out_dir / "mosaic-records.jsonl").exists()
+
+
+def test_equal_length_value_lists_emit_one_discrepancy(tmp_path: Path) -> None:
+    run_a, _, _ = _build_run_folder(
+        tmp_path,
+        name="len_a",
+        producer="stranske/Doc-Lineage",
+        source_filename="a.pdf",
+        source_bytes=b"equal-len-a",
+        fact_specs=[{"value": 0.0175, "as_of": "2024-06-30"}],
+    )
+    run_b, _, _ = _build_run_folder(
+        tmp_path,
+        name="len_b",
+        producer="stranske/Inv-Man-Intake",
+        source_filename="b.pdf",
+        source_bytes=b"equal-len-b",
+        fact_specs=[{"value": 0.0125, "as_of": "2026-03-04"}],
+    )
+    out_dir = tmp_path / "out"
+
+    counts = import_runs([run_a, run_b], out_dir)
+    assert counts["discrepancies"] == 1
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    statements = [rec for rec in records if rec["record_type"] == "discrepancy"][0]["statements"]
+    assert [stmt["values"] for stmt in statements] == [[0.0175], [0.0125]]
+
+
+def test_within_tolerance_values_emit_no_discrepancy(tmp_path: Path) -> None:
+    base = 0.0125
+    near = 0.0125 + 1e-13
+    run_a, _, _ = _build_run_folder(
+        tmp_path,
+        name="tol_a",
+        producer="stranske/Doc-Lineage",
+        source_filename="a.pdf",
+        source_bytes=b"tol-a",
+        fact_specs=[{"value": base, "as_of": "2024-06-30"}],
+    )
+    run_b, _, _ = _build_run_folder(
+        tmp_path,
+        name="tol_b",
+        producer="stranske/Inv-Man-Intake",
+        source_filename="b.pdf",
+        source_bytes=b"tol-b",
+        fact_specs=[{"value": near, "as_of": "2026-03-04"}],
+    )
+    out_dir = tmp_path / "out"
+
+    counts = import_runs([run_a, run_b], out_dir)
+    assert counts["discrepancies"] == 0

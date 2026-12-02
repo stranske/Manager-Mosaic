@@ -70,6 +70,10 @@ def _index_source_files(run_dir: Path) -> dict[str, Path]:
     return mapping
 
 
+def _reject_nonstandard_constant(token: str) -> None:
+    raise ValueError(f"non-standard JSON constant {token!r}")
+
+
 def _format_fact_error(facts_path: Path | str, variable_id: Any, message: str) -> str:
     var_label = (
         variable_id if isinstance(variable_id, str) and variable_id else "<missing variable_id>"
@@ -132,12 +136,12 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
     facts_path = run_path / "facts.json"
     try:
         raw_text = facts_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise FactFileError(f"{facts_path}: unable to read facts.json ({exc})") from exc
 
     try:
-        payload = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
+        payload = json.loads(raw_text, parse_constant=_reject_nonstandard_constant)
+    except ValueError as exc:
         raise FactFileError(f"{facts_path}: invalid JSON ({exc})") from exc
 
     if not isinstance(payload, dict):
@@ -212,11 +216,23 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
             )
 
         value = raw_fact["value"]
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-        ):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise FactFileError(
+                _format_fact_error(
+                    facts_path, variable_id, f"value must be a finite int or float, got {value!r}"
+                )
+            )
+        try:
+            value_is_finite = math.isfinite(value)
+        except OverflowError:
+            raise FactFileError(
+                _format_fact_error(
+                    facts_path,
+                    variable_id,
+                    f"value must be a finite int or float, got {value!r}",
+                )
+            ) from None
+        if not value_is_finite:
             raise FactFileError(
                 _format_fact_error(
                     facts_path, variable_id, f"value must be a finite int or float, got {value!r}"
@@ -633,8 +649,46 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
         "gaps": [],
     }
 
-    out_path = Path(output_dir)
+    evidence_by_id: dict[str, tuple[dict[str, Any], Path, str]] = {}
+    for fact in all_facts:
+        evidence = fact["evidence"]
+        evidence_id = evidence["evidence_id"]
+        facts_path = Path(fact["_facts_path"])
+        variable_id = fact["variable_id"]
+        prior_record = evidence_by_id.get(evidence_id)
+        if prior_record is not None:
+            prior_evidence, prior_path, prior_var = prior_record
+            if prior_evidence != evidence:
+                raise FactFileError(
+                    f"{prior_path} (variable_id={prior_var}) and {facts_path} "
+                    f"(variable_id={variable_id}): conflicting evidence objects for "
+                    f"evidence_id {evidence_id!r}"
+                )
+        else:
+            evidence_by_id[evidence_id] = (evidence, facts_path, variable_id)
+
+    out_path = Path(output_dir).resolve()
+    if out_path.is_symlink():
+        raise FactFileError(f"{output_dir}: output directory must not be a symlink")
+
     out_source_dir = out_path / "source"
+    if out_source_dir.exists() and out_source_dir.is_symlink():
+        raise FactFileError(f"{out_source_dir}: output source directory must not be a symlink")
+
+    output_targets: list[Path] = [
+        out_source_dir,
+        out_path / "mosaic-records.jsonl",
+        out_path / "render-store.json",
+        out_path / "document-paths.json",
+    ]
+    for target in output_targets:
+        if target.exists() and target.is_symlink():
+            raise FactFileError(f"{target}: output path must not be a symlink")
+        try:
+            target.resolve(strict=False).relative_to(out_path)
+        except ValueError as exc:
+            raise FactFileError(f"{target}: output path resolves outside {out_path}") from exc
+
     out_source_dir.mkdir(parents=True, exist_ok=True)
 
     document_paths: dict[str, str] = {}
@@ -642,7 +696,20 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
         src_path = all_source_files[source_id]
         dest_name = f"{source_id}{src_path.suffix}"
         dest_path = out_source_dir / dest_name
-        dest_path.write_bytes(src_path.read_bytes())
+        if dest_path.is_symlink():
+            raise FactFileError(f"{dest_path}: output destination must not be a symlink")
+        try:
+            dest_path.resolve(strict=False).relative_to(out_path)
+        except ValueError as exc:
+            raise FactFileError(f"{dest_path}: output path resolves outside {out_path}") from exc
+        raw_bytes = src_path.read_bytes()
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        if digest != source_id:
+            raise FactFileError(
+                f"{src_path}: source file SHA-256 {digest!r} does not match "
+                f"evidence.source_id {source_id!r}"
+            )
+        dest_path.write_bytes(raw_bytes)
         document_paths[source_id] = f"source/{dest_name}"
 
     records_lines = [
