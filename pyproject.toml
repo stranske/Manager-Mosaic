@@ -40,6 +40,9 @@ dev = [
 Homepage = "https://github.com/stranske/Manager-Mosaic"
 Repository = "https://github.com/stranske/Manager-Mosaic"
 
+[project.scripts]
+mosaic-import = "manager_mosaic.importer:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

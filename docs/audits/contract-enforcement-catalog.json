@@ -971,6 +971,105 @@
       "snapshot_scope": "branch-state",
       "implementation_commit": "9c91bdd00f8d554e6454b24aaeb4e12c2b10e559",
       "snapshot_note": "Accessor correctness is verified on this implementation branch, not the historical top-level audit base. It does not reclassify the parent result-type defects recorded for issue 101 at that base."
+    },
+    {
+      "source": "src/manager_mosaic/importer.py:FactFileError",
+      "classification": "already-correct",
+      "rule": "Run-folder fact-set/v1 validation refusal error naming the input file and variable_id.",
+      "issues": [
+        200
+      ],
+      "probe": "tests/test_import_runs.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [
+        "CF-3",
+        "CF-5"
+      ],
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md",
+        "docs/contracts/mosaic-core-v1.md",
+        "docs/contracts/schemas/mosaic-core-v1.schema.json"
+      ],
+      "probe_name": "test_refusals_name_the_fact"
+    },
+    {
+      "source": "src/manager_mosaic/importer.py:load_fact_file",
+      "classification": "already-correct",
+      "rule": "Loads run_dir/facts.json, enforces fact-set/v1 and evidence-object/v1 rules, and verifies source file SHA-256.",
+      "issues": [
+        200
+      ],
+      "probe": "tests/test_import_runs.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [
+        "CF-3",
+        "CF-5"
+      ],
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md",
+        "docs/contracts/mosaic-core-v1.md",
+        "docs/contracts/schemas/mosaic-core-v1.schema.json"
+      ],
+      "probe_name": "test_refusals_name_the_fact"
+    },
+    {
+      "source": "src/manager_mosaic/importer.py:latest_statements",
+      "classification": "already-correct",
+      "rule": "Groups facts by (entity_ref, ontology_key), orders stepped statements, and keeps each producer's greatest as_of statement.",
+      "issues": [
+        200
+      ],
+      "probe": "tests/test_import_runs.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [
+        "CF-3"
+      ],
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md",
+        "docs/contracts/mosaic-core-v1.md",
+        "docs/contracts/schemas/mosaic-core-v1.schema.json"
+      ],
+      "probe_name": "test_older_statement_from_same_producer_is_superseded"
+    },
+    {
+      "source": "src/manager_mosaic/importer.py:import_runs",
+      "classification": "already-correct",
+      "rule": "Imports run folders, writes mosaic-core/v1 records, render-store/v1 store, document-paths.json, and copied source files.",
+      "issues": [
+        200
+      ],
+      "probe": "tests/test_import_runs.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [
+        "CF-3",
+        "CF-5"
+      ],
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md",
+        "docs/contracts/mosaic-core-v1.md",
+        "docs/contracts/schemas/mosaic-core-v1.schema.json"
+      ],
+      "probe_name": "test_two_producers_give_one_group_and_one_discrepancy"
+    },
+    {
+      "source": "src/manager_mosaic/importer.py:main",
+      "classification": "already-correct",
+      "rule": "CLI entry point for mosaic-import; prints JSON counts and exits 0, or exits 2 with stderr message on FactFileError.",
+      "issues": [
+        200
+      ],
+      "probe": "tests/test_import_runs.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [
+        "CF-3",
+        "CF-5"
+      ],
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md",
+        "docs/contracts/mosaic-core-v1.md",
+        "docs/contracts/schemas/mosaic-core-v1.schema.json"
+      ],
+      "probe_name": "test_refusals_name_the_fact"
     }
   ],
   "resources": {
