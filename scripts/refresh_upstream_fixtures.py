@@ -20,6 +20,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_DIR = REPO_ROOT / "tests" / "fixtures" / "upstream"
 PINS_PATH = UPSTREAM_DIR / "PINS.json"
 REQUIRED_FILES: tuple[str, ...] = ("facts.json", "run.json", "manifest.json")
+GIT_REPO_ENV_VARS: tuple[str, ...] = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+)
 
 
 class StepError(RuntimeError):
@@ -71,8 +79,15 @@ def _venv_bin_dir(venv_dir: Path) -> Path:
     return fallback
 
 
-def _venv_env(venv_dir: Path, venv_bin: Path) -> dict[str, str]:
+def _git_env() -> dict[str, str]:
     env = os.environ.copy()
+    for var in GIT_REPO_ENV_VARS:
+        env.pop(var, None)
+    return env
+
+
+def _venv_env(venv_dir: Path, venv_bin: Path) -> dict[str, str]:
+    env = _git_env()
     existing_path = env.get("PATH", "")
     env["PATH"] = f"{venv_bin}{os.pathsep}{existing_path}" if existing_path else str(venv_bin)
     env["VIRTUAL_ENV"] = str(venv_dir)
@@ -142,8 +157,9 @@ def _refresh_pin(
         out_dir.mkdir()
 
         repo_url = f"https://github.com/{repo}.git"
-        _run_step(["git", "clone", repo_url, str(clone_dir)])
-        _run_step(["git", "checkout", target_commit], cwd=clone_dir)
+        git_env = _git_env()
+        _run_step(["git", "clone", repo_url, str(clone_dir)], env=git_env)
+        _run_step(["git", "checkout", target_commit], cwd=clone_dir, env=git_env)
         _run_step([sys.executable, "-m", "venv", str(venv_dir)])
 
         venv_bin = _venv_bin_dir(venv_dir)
