@@ -19,6 +19,13 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _snapshot_dir(root: Path) -> dict[str, bytes | None]:
+    return {
+        path.relative_to(root).as_posix(): (None if path.is_dir() else path.read_bytes())
+        for path in sorted(root.rglob("*"))
+    }
+
+
 def _write_run_tree(
     target_dir: Path,
     *,
@@ -110,6 +117,9 @@ def test_matching_facts_leaves_fixture_and_pins_unchanged(
 ) -> None:
     facts_text = '{"facts": [1]}\n'
     upstream_dir, pins_path, _ = _setup_workspace(tmp_path, monkeypatch, facts_text=facts_text)
+    fixture_dir = upstream_dir / "demo"
+    fixture_before = _snapshot_dir(fixture_dir)
+    upstream_before = _snapshot_dir(upstream_dir)
     pins_before = pins_path.read_bytes()
 
     monkeypatch.setattr(
@@ -132,11 +142,8 @@ def test_matching_facts_leaves_fixture_and_pins_unchanged(
     assert rc == 0
     assert captured.out.strip() == "unchanged demo"
     assert captured.err == ""
-    assert (upstream_dir / "demo" / "run.json").read_text(encoding="utf-8") == (
-        '{"run": "original"}\n'
-    )
-    assert (upstream_dir / "demo" / "source" / "old.pdf").is_file()
-    assert not (upstream_dir / "demo" / "source" / "new.pdf").exists()
+    assert _snapshot_dir(fixture_dir) == fixture_before
+    assert _snapshot_dir(upstream_dir) == upstream_before
     assert pins_path.read_bytes() == pins_before
 
 
@@ -171,10 +178,14 @@ def test_changed_facts_replaces_fixture_and_updates_commit_and_hash(
     assert captured.err == ""
 
     fixture_dir = upstream_dir / "demo"
-    assert (fixture_dir / "facts.json").read_text(encoding="utf-8") == new_facts
-    assert (fixture_dir / "run.json").read_text(encoding="utf-8") == '{"run": "updated"}\n'
-    assert (fixture_dir / "source" / "updated.pdf").read_bytes() == b"updated-pdf"
-    assert not (fixture_dir / "source" / "old.pdf").exists()
+    assert _snapshot_dir(fixture_dir) == {
+        "facts.json": new_facts.encode("utf-8"),
+        "manifest.json": b'{"manifest": "updated"}\n',
+        "run.json": b'{"run": "updated"}\n',
+        "source": None,
+        "source/updated.pdf": b"updated-pdf",
+    }
+    assert sorted(path.name for path in upstream_dir.iterdir()) == ["PINS.json", "demo"]
 
     pins_after: dict[str, Any] = json.loads(pins_path.read_text(encoding="utf-8"))
     assert pins_after["pins"][0]["commit"] == NEW_COMMIT
@@ -187,8 +198,10 @@ def test_failed_producer_leaves_fixture_and_pins_unchanged_and_returns_one(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     upstream_dir, pins_path, _ = _setup_workspace(tmp_path, monkeypatch)
+    fixture_dir = upstream_dir / "demo"
+    fixture_before = _snapshot_dir(fixture_dir)
+    upstream_before = _snapshot_dir(upstream_dir)
     pins_before = pins_path.read_bytes()
-    facts_before = (upstream_dir / "demo" / "facts.json").read_bytes()
 
     def _fail_emit(out_dir: Path) -> None:
         raise refresh_script.StepError(
@@ -205,7 +218,8 @@ def test_failed_producer_leaves_fixture_and_pins_unchanged_and_returns_one(
     assert captured.out == ""
     assert "failed command:" in captured.err
     assert "producer boom" in captured.err
-    assert (upstream_dir / "demo" / "facts.json").read_bytes() == facts_before
+    assert _snapshot_dir(fixture_dir) == fixture_before
+    assert _snapshot_dir(upstream_dir) == upstream_before
     assert pins_path.read_bytes() == pins_before
 
 
@@ -217,8 +231,10 @@ def test_missing_required_output_file_is_rejected(
     missing_item: str,
 ) -> None:
     upstream_dir, pins_path, _ = _setup_workspace(tmp_path, monkeypatch)
+    fixture_dir = upstream_dir / "demo"
+    fixture_before = _snapshot_dir(fixture_dir)
+    upstream_before = _snapshot_dir(upstream_dir)
     pins_before = pins_path.read_bytes()
-    facts_before = (upstream_dir / "demo" / "facts.json").read_bytes()
 
     monkeypatch.setattr(
         refresh_script,
@@ -239,7 +255,8 @@ def test_missing_required_output_file_is_rejected(
     assert captured.out == ""
     assert "expected output missing" in captured.err
     assert missing_item in captured.err
-    assert (upstream_dir / "demo" / "facts.json").read_bytes() == facts_before
+    assert _snapshot_dir(fixture_dir) == fixture_before
+    assert _snapshot_dir(upstream_dir) == upstream_before
     assert pins_path.read_bytes() == pins_before
 
 
