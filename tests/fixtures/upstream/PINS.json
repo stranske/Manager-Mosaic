@@ -1,0 +1,30 @@
+{
+  "pins": [
+    {
+      "command": [
+        "bash",
+        "scripts/emit_reference_run.sh",
+        "{output}"
+      ],
+      "commit": "df3a9b62cef79c5768c46ff90daa8eee2c1bce23",
+      "extras": [],
+      "facts_sha256": "3ff0cd60a7b48e7de9ac8807697ad92230b1077d3d176787a11b2a47cb1f83f2",
+      "name": "doc-lineage",
+      "repo": "stranske/Doc-Lineage"
+    },
+    {
+      "command": [
+        "bash",
+        "scripts/emit_reference_run.sh",
+        "{output}"
+      ],
+      "commit": "9141d7bda4ac2571944e0cc03657690185349d3a",
+      "extras": [
+        "extraction-doc-lineage"
+      ],
+      "facts_sha256": "10a893ac037e424b8662d011f9265fb12b1703526aaee9bb75f08057731d73a3",
+      "name": "inv-man-intake",
+      "repo": "stranske/Inv-Man-Intake"
+    }
+  ]
+}

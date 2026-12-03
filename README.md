@@ -22,6 +22,20 @@ The command prints `{"discrepancies": ..., "facts": ..., "groups": ...}` as one 
   4. `source/<sha256><suffix>` — verbatim binary copies of each cited source file (not JSON; byte-for-byte from the run folder).
 - **Comparison rule:** Facts are grouped by `(entity_ref, ontology_key)` into per-`(producer, document_id)` statements ordered by contiguous `step` (`0, 1, ...`, or a single unstepped fact). Each producer keeps its greatest `as_of` statement (ties break by `document_id` sorting last); older statements are marked `superseded` and omitted from `render-store.json` and discrepancies. A group emits one `numeric_delta` discrepancy when any two producers' latest value lists differ in length or fail `math.isclose(..., rel_tol=1e-9, abs_tol=1e-12)`. Units are never rescaled.
 
+## Upstream reference runs
+
+`tests/fixtures/upstream/` holds committed copies of the reference run folders (`facts.json`, `run.json`, `manifest.json`, and `source/`) emitted by `stranske/Doc-Lineage` and `stranske/Inv-Man-Intake` at the commits pinned in `tests/fixtures/upstream/PINS.json`. Offline join tests in `tests/test_join_reference_runs.py` import these folders directly without network access.
+
+To regenerate the committed folders from their pinned commits (requires network access and Python 3.13+):
+
+```bash
+python scripts/refresh_upstream_fixtures.py
+```
+
+Pass `--name <name>` to refresh a single producer, or `--name <name> --commit <sha>` to move a pin to another commit.
+
+`interop/joins.json` declares the verified cross-repo joins (`J1` for `stranske/Doc-Lineage` and `J2` for `stranske/Inv-Man-Intake`) at stage `fixtures`, linking each upstream producer to its join test.
+
 ## What it is and is not
 
 - **It is** the fact, evidence, entity, period, theme, thesis and gap model, its validator, discrepancy detection, and thesis monitoring.

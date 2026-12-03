@@ -1,0 +1,53 @@
+{
+  "actor": {
+    "id": "doc-lineage-reference-run",
+    "intent": "emit fleet-layout reference run with typed management fee facts",
+    "kind": "recipe"
+  },
+  "evidence_refs": [
+    "a6d0a63cc011285a5dd25a649487ea9f",
+    "ffcdeb7f5411589daf345f0f735161f5"
+  ],
+  "github_issue": "stranske/Doc-Lineage#231",
+  "identity_refs": [
+    "fund:summit_arc_special_situations"
+  ],
+  "inputs": {
+    "refs": [
+      "sha256:b709931830bf21859bb1819e9b0b8b13428a0971699e33ad73bc401e422bf18f"
+    ],
+    "summary": {
+      "as_of": "2024-06-30",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "source_filename": "synthetic_lpa.pdf"
+    },
+    "validated": true
+  },
+  "outputs": {
+    "artifact_ids": [
+      "evidence-a6d0a63cc011285a5dd25a649487ea9f",
+      "evidence-ffcdeb7f5411589daf345f0f735161f5",
+      "facts",
+      "source-b709931830bf2185",
+      "run"
+    ],
+    "manifest_ref": "manifest.json",
+    "summary": {
+      "evidence_count": 2,
+      "fact_count": 2,
+      "unresolved_count": 0
+    }
+  },
+  "provenance": {
+    "git_sha": null,
+    "platform": "darwin",
+    "python_version": "3.14.3",
+    "tool_version": "0.1.0"
+  },
+  "repo": "stranske/Doc-Lineage",
+  "run_id": "sha256:19c0ebddd3326e737377b865579a6427a9bf88b641fcdba419700bc30489361b",
+  "schema_version": "run-contract/v1",
+  "status": "success",
+  "tool": "doc-lineage-reference-run",
+  "warnings": []
+}
