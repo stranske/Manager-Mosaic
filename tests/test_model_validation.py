@@ -6,6 +6,7 @@ import json
 import math
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -982,6 +983,23 @@ def test_payload_valid_and_public_entrypoint() -> None:
     payload = json.loads((FIXTURES / "minimal_store.json").read_text())
     assert public_validate(payload) == []
     assert validate(Store.from_dict(payload)) == []
+
+
+def test_payload_mapping_preserves_schema_error_paths_and_messages() -> None:
+    payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
+    mention_data = payload["entries"][0]["mentions"][0]
+    payload["entries"][0]["mentions"][0] = MappingProxyType(mention_data)
+    mapped_payload = MappingProxyType(payload)
+
+    assert validate_payload(mapped_payload) == []
+
+    del mention_data["inferred"]
+    mention_data["size"] = 36
+    violations = validate_payload(mapped_payload)
+    assert {(violation.record_id, violation.message) for violation in violations} == {
+        ("$.entries[0].mentions[0].inferred", "required field is missing"),
+        ("$.entries[0].mentions[0].size", "36 is not of type 'string'"),
+    }
 
 
 def test_payload_public_entrypoint_reports_structural_and_semantic_defects() -> None:
