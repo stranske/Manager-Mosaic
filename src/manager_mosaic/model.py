@@ -9,14 +9,15 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, Protocol, cast
 
-from jsonschema import Draft202012Validator, validators
+from jsonschema import Draft202012Validator, TypeChecker, validators
+from jsonschema.protocols import Validator
 
 PUB_STATES = frozenset({"PENDING", "COMPLETED", "TERMINATED"})
 _TRUNCATED_CURRENCY = re.compile(r"^[$€£¥][A-Za-z]+$")
@@ -557,9 +558,15 @@ def _payload_path(parts: Sequence[str | int]) -> str:
     return path
 
 
+class _ExtendPayloadValidator(Protocol):
+    def __call__(
+        self, validator: type[Draft202012Validator], /, *, type_checker: TypeChecker
+    ) -> Callable[[Mapping[str, Any]], Validator]: ...
+
+
 def _payload_structure_violations(payload: Mapping[str, Any]) -> list[ValidationViolation]:
     violations = []
-    validator_type = validators.extend(
+    validator_type = cast(_ExtendPayloadValidator, validators.extend)(
         Draft202012Validator,
         type_checker=Draft202012Validator.TYPE_CHECKER.redefine(
             "object", lambda checker, value: isinstance(value, Mapping)
@@ -568,7 +575,8 @@ def _payload_structure_violations(payload: Mapping[str, Any]) -> list[Validation
     for error in validator_type(load_schema()).iter_errors(payload):
         path = list(error.absolute_path)
         if error.validator == "required" and isinstance(error.instance, Mapping):
-            missing = [key for key in error.validator_value if key not in error.instance]
+            required_fields = cast(Sequence[str], error.validator_value)
+            missing = [key for key in required_fields if key not in error.instance]
             # jsonschema emits one error per absent property, so select this one.
             for key in missing:
                 item = ValidationViolation(_payload_path([*path, key]), "required field is missing")
