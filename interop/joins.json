@@ -1,0 +1,6 @@
+{
+  "joins": [
+    {"id": "J1", "stage": "fixtures", "upstream": "stranske/Doc-Lineage", "test": "tests/test_join_reference_runs.py::test_reference_runs_give_one_group_and_one_discrepancy"},
+    {"id": "J2", "stage": "fixtures", "upstream": "stranske/Inv-Man-Intake", "test": "tests/test_join_reference_runs.py::test_reference_runs_give_one_group_and_one_discrepancy"}
+  ]
+}

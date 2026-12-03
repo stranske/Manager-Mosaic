@@ -1,0 +1,95 @@
+{
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "as_of": "2024-06-30",
+      "as_reported_unit": "percent_per_year",
+      "as_reported_value": 1.75,
+      "document_id": "document:b709931830bf21859bb1819e9b0b8b13428a0971699e33ad73bc401e422bf18f",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "evidence_id": "ffcdeb7f5411589daf345f0f735161f5",
+        "excerpt": "SYNTHETIC LIMITED PARTNERSHIP AGREEMENT Alpha Opportunities Fund IV, L.P. 1. MANAGEMENT FEE The Partnership shall pay the General Partner an annual management fee equal to 1.75% of aggregate Capital Commitments during the Commitment Period, and 1.25% of invested capital thereafter. 2. CARRIED INTEREST Carried interest is 20% of Distributable Proceeds, subject to a preferred return of 8% compounded annually.",
+        "fact_ref": "var:7323c09813a73c34d44ae7c2dbb808dc5fdeba24c1f16694dad9165e54c884b9",
+        "locator": {
+          "order": 1,
+          "page": 0
+        },
+        "method": "text",
+        "schema_version": "evidence-object/v1",
+        "source_id": "b709931830bf21859bb1819e9b0b8b13428a0971699e33ad73bc401e422bf18f"
+      },
+      "ontology_family": "clause",
+      "ontology_key": "fees.management_fee_rate",
+      "provenance": {
+        "document": {
+          "locator": {
+            "order": 1,
+            "page": 0
+          },
+          "source_id": "b709931830bf21859bb1819e9b0b8b13428a0971699e33ad73bc401e422bf18f"
+        },
+        "mirror": {
+          "blob_path": "source/synthetic_lpa.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "step": 0,
+      "step_label": "Commitment Period",
+      "text_basis": "native",
+      "unit": "ratio_per_year",
+      "value": 0.0175,
+      "value_text": "1. MANAGEMENT FEE The Partnership shall pay the General Partner an annual management fee equal to 1.75% of aggregate Capital Commitments during the Commitment Period, and 1.25% of invested capital thereafter.",
+      "variable_id": "var:7323c09813a73c34d44ae7c2dbb808dc5fdeba24c1f16694dad9165e54c884b9"
+    },
+    {
+      "as_of": "2024-06-30",
+      "as_reported_unit": "percent_per_year",
+      "as_reported_value": 1.25,
+      "document_id": "document:b709931830bf21859bb1819e9b0b8b13428a0971699e33ad73bc401e422bf18f",
+      "entity_ref": "fund:summit_arc_special_situations",
+      "evidence": {
+        "evidence_id": "a6d0a63cc011285a5dd25a649487ea9f",
+        "excerpt": "SYNTHETIC LIMITED PARTNERSHIP AGREEMENT Alpha Opportunities Fund IV, L.P. 1. MANAGEMENT FEE The Partnership shall pay the General Partner an annual management fee equal to 1.75% of aggregate Capital Commitments during the Commitment Period, and 1.25% of invested capital thereafter. 2. CARRIED INTEREST Carried interest is 20% of Distributable Proceeds, subject to a preferred return of 8% compounded annually.",
+        "fact_ref": "var:80870eb336347e476abb94b9bb248e3e161bc0db03950ce550c3edd234aaa517",
+        "locator": {
+          "order": 1,
+          "page": 0
+        },
+        "method": "text",
+        "schema_version": "evidence-object/v1",
+        "source_id": "b709931830bf21859bb1819e9b0b8b13428a0971699e33ad73bc401e422bf18f"
+      },
+      "ontology_family": "clause",
+      "ontology_key": "fees.management_fee_rate",
+      "provenance": {
+        "document": {
+          "locator": {
+            "order": 1,
+            "page": 0
+          },
+          "source_id": "b709931830bf21859bb1819e9b0b8b13428a0971699e33ad73bc401e422bf18f"
+        },
+        "mirror": {
+          "blob_path": "source/synthetic_lpa.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "step": 1,
+      "step_label": "thereafter",
+      "text_basis": "native",
+      "unit": "ratio_per_year",
+      "value": 0.0125,
+      "value_text": "1. MANAGEMENT FEE The Partnership shall pay the General Partner an annual management fee equal to 1.75% of aggregate Capital Commitments during the Commitment Period, and 1.25% of invested capital thereafter.",
+      "variable_id": "var:80870eb336347e476abb94b9bb248e3e161bc0db03950ce550c3edd234aaa517"
+    }
+  ],
+  "producer": "stranske/Doc-Lineage",
+  "schema_version": "fact-set/v1"
+}
