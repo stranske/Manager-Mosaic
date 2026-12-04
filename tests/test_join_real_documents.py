@@ -26,7 +26,10 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
 def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
     counts = import_runs(
-        [UPSTREAM_DIR / "doc-lineage-real-documents", UPSTREAM_DIR / "inv-man-intake-real-documents"],
+        [
+            UPSTREAM_DIR / "doc-lineage-real-documents",
+            UPSTREAM_DIR / "inv-man-intake-real-documents",
+        ],
         out_dir,
     )
 
