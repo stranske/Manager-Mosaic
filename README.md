@@ -21,6 +21,7 @@ The command prints `{"discrepancies": ..., "facts": ..., "groups": ...}` as one 
   3. `document-paths.json` — maps each `source_id` to `source/<sha256><suffix>`; sorted keys and a trailing newline.
   4. `source/<sha256><suffix>` — verbatim binary copies of each cited source file (not JSON; byte-for-byte from the run folder).
 - **Comparison rule:** Facts are grouped by `(entity_ref, ontology_key)` into per-`(producer, document_id)` statements ordered by contiguous `step` (`0, 1, ...`, or a single unstepped fact). Each producer keeps its greatest `as_of` statement (ties break by `document_id` sorting last); older statements are marked `superseded` and omitted from `render-store.json` and discrepancies. A group emits one `numeric_delta` discrepancy when any two producers' latest value lists differ in length or fail `math.isclose(..., rel_tol=1e-9, abs_tol=1e-12)`. Units are never rescaled.
+- **Thesis summary:** A group with one distinct producer displays `Single producer (uncorroborated).` even when that producer supplied several documents. Groups with multiple producers display `Sources agree.` when their latest statements agree under the comparison rule and `Sources differ.` when a discrepancy exists. Each summary lists the latest statement's values and date for each producer.
 
 ## Upstream reference runs
 

@@ -472,7 +472,12 @@ def _format_thesis(
     latest_by_producer: dict[str, dict[str, Any]],
     has_discrepancy: bool,
 ) -> str:
-    lead = "Sources differ." if has_discrepancy else "Sources agree."
+    if len(latest_by_producer) == 1:
+        lead = "Single producer (uncorroborated)."
+    elif has_discrepancy:
+        lead = "Sources differ."
+    else:
+        lead = "Sources agree."
     clauses = [lead]
     for producer in sorted(latest_by_producer):
         stmt = latest_by_producer[producer]
