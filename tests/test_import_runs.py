@@ -290,7 +290,10 @@ def test_two_producers_give_one_group_and_one_discrepancy(tmp_path: Path) -> Non
         assert errors == [], f"Schema validation failed for {record}: {errors}"
 
 
-def test_older_statement_from_same_producer_is_superseded(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "older_as_of", ["2025-01-31", "2024-06-30"], ids=["distinct-date", "other-producers-date"]
+)
+def test_older_statement_from_same_producer_is_superseded(tmp_path: Path, older_as_of: str) -> None:
     run_a, run_b, _, _, _ = _build_two_producer_runs(tmp_path)
     run_old, _, old_facts = _build_run_folder(
         tmp_path,
@@ -303,7 +306,7 @@ def test_older_statement_from_same_producer_is_superseded(tmp_path: Path) -> Non
                 "value": 0.02,
                 "as_reported_value": 2.0,
                 "as_reported_unit": "percent_per_year",
-                "as_of": "2025-01-31",
+                "as_of": older_as_of,
                 "page": 0,
                 "excerpt": "Older management fee 2.0%",
             }
@@ -317,6 +320,7 @@ def test_older_statement_from_same_producer_is_superseded(tmp_path: Path) -> Non
     records = _load_jsonl(out_dir / "mosaic-records.jsonl")
     fact_records = [rec for rec in records if rec["record_type"] == "fact"]
     discrepancy = [rec for rec in records if rec["record_type"] == "discrepancy"][0]
+    assert discrepancy["comparison_bases"] == ["cross_date"]
 
     old_var_id = old_facts[0]["variable_id"]
     old_fact_record = next(rec for rec in fact_records if rec["source_variable_id"] == old_var_id)
@@ -329,7 +333,7 @@ def test_older_statement_from_same_producer_is_superseded(tmp_path: Path) -> Non
     mentions = render_store["entries"][0]["mentions"]
     assert len(mentions) == 3
     assert all(mention["value"] != 0.02 for mention in mentions)
-    assert all(period["id"] != "2025-01-31" for period in render_store["periods"])
+    assert [period["id"] for period in render_store["periods"]] == ["2024-06-30", "2026-03-04"]
     assert old_facts[0]["evidence"]["evidence_id"] not in render_store_text
     assert old_facts[0]["evidence"]["source_id"] not in render_store_text
 
@@ -1113,7 +1117,7 @@ def test_source_bytes_change_at_copy_time_raises_fact_file_error(tmp_path: Path)
     ids=["same-date", "cross-date"],
 )
 def test_unequal_values_emit_one_discrepancy(tmp_path: Path, as_of_b: str, basis: str) -> None:
-    run_a, _, _ = _build_run_folder(
+    run_a, _, (input_a,) = _build_run_folder(
         tmp_path,
         name="len_a",
         producer="stranske/Doc-Lineage",
@@ -1121,13 +1125,13 @@ def test_unequal_values_emit_one_discrepancy(tmp_path: Path, as_of_b: str, basis
         source_bytes=b"equal-len-a",
         fact_specs=[{"value": 0.0175, "as_of": "2024-06-30"}],
     )
-    run_b, _, _ = _build_run_folder(
+    run_b, _, (input_b,) = _build_run_folder(
         tmp_path,
         name="len_b",
         producer="stranske/Inv-Man-Intake",
         source_filename="b.pdf",
         source_bytes=b"equal-len-b",
-        fact_specs=[{"value": 0.0125, "as_of": as_of_b}],
+        fact_specs=[{"value": 0.0125, "as_of": as_of_b, "page": 1}],
     )
     out_dir = tmp_path / "out"
 
@@ -1140,8 +1144,20 @@ def test_unequal_values_emit_one_discrepancy(tmp_path: Path, as_of_b: str, basis
         ("2024-06-30", [0.0175]),
         (as_of_b, [0.0125]),
     ]
+    fact_records = {rec["fact_id"]: rec for rec in records if rec["record_type"] == "fact"}
+    assert discrepancy["fact_ids"] == sorted(fact_records)
+    for statement, source in zip(discrepancy["statements"], (input_a, input_b), strict=True):
+        (fact_id,) = statement["fact_ids"]
+        assert fact_records[fact_id]["document_id"] == source["document_id"]
+        assert fact_records[fact_id]["primary_evidence_id"] == source["evidence"]["evidence_id"]
+
     store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
-    assert store["entries"][0]["thesis"] == (
+    (entry,) = store["entries"]
+    assert [(mention["q"], mention["src"]) for mention in entry["mentions"]] == [
+        ("2024-06-30", input_a["evidence"]),
+        (as_of_b, input_b["evidence"]),
+    ]
+    assert entry["thesis"] == (
         f"Sources differ in {basis.replace('_', '-')} comparisons. "
         "stranske/Doc-Lineage (2024-06-30): 0.0175 ratio_per_year. "
         f"stranske/Inv-Man-Intake ({as_of_b}): 0.0125 ratio_per_year."
