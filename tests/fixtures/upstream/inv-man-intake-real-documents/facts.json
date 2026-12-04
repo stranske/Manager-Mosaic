@@ -6,7 +6,7 @@
       "as_reported_unit": "percent_per_year",
       "as_reported_value": 1.7,
       "confidence": 0.82,
-      "document_id": "document:5265b5a5239084219d478622d17cca64689079b187f84e427fc22313d3ac5638",
+      "document_id": "document:7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3",
       "entity_ref": "fund:bpea_private_equity_fund_ix",
       "evidence": {
         "confidence": 0.82,
@@ -18,7 +18,7 @@
         },
         "method": "text",
         "schema_version": "evidence-object/v1",
-        "source_id": "5265b5a5239084219d478622d17cca64689079b187f84e427fc22313d3ac5638"
+        "source_id": "7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
       },
       "ontology_key": "fees.management_fee_rate",
       "provenance": {
@@ -26,7 +26,7 @@
           "locator": {
             "page": 2
           },
-          "source_id": "5265b5a5239084219d478622d17cca64689079b187f84e427fc22313d3ac5638"
+          "source_id": "7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
         },
         "mirror": {
           "blob_path": "source/real_doc.pdf",

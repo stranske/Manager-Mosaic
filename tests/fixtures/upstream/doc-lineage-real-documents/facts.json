@@ -5,7 +5,7 @@
       "as_of": "2025-02-26",
       "as_reported_unit": "percent_per_year",
       "as_reported_value": 1.55,
-      "document_id": "document:b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e",
+      "document_id": "document:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3",
       "entity_ref": "fund:bpea_private_equity_fund_ix",
       "evidence": {
         "evidence_id": "evidence-1",
@@ -16,7 +16,7 @@
         },
         "method": "text",
         "schema_version": "evidence-object/v1",
-        "source_id": "b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"
+        "source_id": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
       },
       "ontology_key": "fees.management_fee_rate",
       "provenance": {
@@ -24,7 +24,7 @@
           "locator": {
             "page": 1
           },
-          "source_id": "b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"
+          "source_id": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
         },
         "mirror": {
           "blob_path": "source/real_doc.pdf",
@@ -46,7 +46,7 @@
       "as_of": "2025-02-26",
       "as_reported_unit": "percent_per_year",
       "as_reported_value": 1.35,
-      "document_id": "document:b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e",
+      "document_id": "document:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3",
       "entity_ref": "fund:bpea_private_equity_fund_ix",
       "evidence": {
         "evidence_id": "evidence-2",
@@ -57,7 +57,7 @@
         },
         "method": "text",
         "schema_version": "evidence-object/v1",
-        "source_id": "b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"
+        "source_id": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
       },
       "ontology_key": "fees.management_fee_rate",
       "provenance": {
@@ -65,7 +65,7 @@
           "locator": {
             "page": 1
           },
-          "source_id": "b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"
+          "source_id": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
         },
         "mirror": {
           "blob_path": "source/real_doc.pdf",
