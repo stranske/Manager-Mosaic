@@ -1195,6 +1195,37 @@ def test_basis_describes_only_differing_pairs(
     assert discrepancy["comparison_bases"] == bases
 
 
+def test_different_entity_refs_refuse_import_without_discrepancy(tmp_path: Path) -> None:
+    """Unrelated funds in one batch are refused; they never join into one discrepancy."""
+    run_a, _, _ = _build_run_folder(
+        tmp_path,
+        name="fund_a",
+        producer="stranske/Doc-Lineage",
+        source_filename="a.pdf",
+        source_bytes=b"fund a fee",
+        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30", "entity_ref": FUND_REF}],
+    )
+    run_b, _, _ = _build_run_folder(
+        tmp_path,
+        name="fund_b",
+        producer="stranske/Inv-Man-Intake",
+        source_filename="b.pdf",
+        source_bytes=b"fund b fee",
+        fact_specs=[
+            {
+                "value": 0.02,
+                "as_of": "2026-03-04",
+                "entity_ref": "fund:summit_arc_other_series",
+            }
+        ],
+    )
+    out_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match="multiple entity_ref values across run folders"):
+        import_runs([run_a, run_b], out_dir)
+    assert not out_dir.exists()
+
+
 def test_different_fee_keys_give_no_discrepancy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
