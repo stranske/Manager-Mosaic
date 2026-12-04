@@ -44,6 +44,11 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
     assert all(rec["unit"] == "ratio_per_year" for rec in fact_records)
     assert all(rec["entity_ref"] == "fund:bpea_private_equity_fund_ix" for rec in fact_records)
 
+    doc_lineage_doc_id = "document:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+    inv_man_doc_id = "document:7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
+    doc_ids = {rec["document_id"] for rec in fact_records}
+    assert doc_ids == {doc_lineage_doc_id, inv_man_doc_id}
+
     assert len(discrepancy_records) == 1
     statements = discrepancy_records[0]["statements"]
     assert [(stmt["producer"], stmt["as_of"], stmt["values"]) for stmt in statements] == [
@@ -114,4 +119,4 @@ def test_joins_file_declares_j1r_and_j2r() -> None:
         test_file, sep, func_name = join["test"].partition("::")
         assert sep == "::"
         assert test_file == "tests/test_join_real_documents.py"
-        assert func_name in defined_functions
+        assert func_name == "test_real_documents_give_one_group_and_one_discrepancy"

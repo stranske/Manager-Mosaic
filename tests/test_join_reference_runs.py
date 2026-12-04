@@ -111,4 +111,4 @@ def test_joins_file_declares_j1_and_j2() -> None:
         test_file, sep, func_name = join["test"].partition("::")
         assert sep == "::"
         assert test_file == "tests/test_join_reference_runs.py"
-        assert func_name in defined_functions
+        assert func_name == "test_reference_runs_give_one_group_and_one_discrepancy"
