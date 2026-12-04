@@ -22,6 +22,7 @@ from manager_mosaic.importer import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM_DIR = REPO_ROOT / "tests" / "fixtures" / "upstream"
 MOSAIC_CORE_SCHEMA_PATH = (
     REPO_ROOT / "docs" / "contracts" / "schemas" / "mosaic-core-v1.schema.json"
 )
@@ -151,6 +152,56 @@ def _build_two_producer_runs(tmp_path: Path) -> tuple[Path, Path, str, str, list
 
 def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def test_single_producer_reference_run_is_uncorroborated(tmp_path: Path) -> None:
+    run_dir = UPSTREAM_DIR / "inv-man-intake"
+    payload = json.loads((run_dir / "facts.json").read_text(encoding="utf-8"))
+    (fact,) = payload["facts"]
+    out_dir = tmp_path / "out"
+
+    counts = import_runs([run_dir], out_dir)
+
+    assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
+    (record,) = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    assert record["status"] == "asserted"
+    assert record["value"] == fact["value"]
+    assert record["period"] == f"as_of:{fact['as_of']}"
+    assert record["primary_evidence_id"] == fact["evidence"]["evidence_id"]
+
+    store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    (entry,) = store["entries"]
+    assert entry["first"] == entry["last"] == fact["as_of"]
+    assert entry["thesis"] == (
+        "Single producer (uncorroborated). stranske/Inv-Man-Intake (2026-03-04): 1.25% a year."
+    )
+    (mention,) = entry["mentions"]
+    assert mention["q"] == fact["as_of"]
+    assert mention["value"] == fact["value"]
+    assert mention["src"] == fact["evidence"]
+
+
+def test_multiple_documents_from_one_producer_are_uncorroborated(tmp_path: Path) -> None:
+    latest_run = UPSTREAM_DIR / "doc-lineage"
+    older_run, _, _ = _build_run_folder(
+        tmp_path,
+        name="older_doc_lineage_run",
+        producer="stranske/Doc-Lineage",
+        source_filename="older_lpa.pdf",
+        source_bytes=b"%PDF-1.4 older LPA bytes for summit arc\n",
+        fact_specs=[{"value": 0.02, "as_of": "2023-06-30"}],
+    )
+    out_dir = tmp_path / "out"
+
+    counts = import_runs([latest_run, older_run], out_dir)
+
+    assert counts == {"groups": 1, "facts": 3, "discrepancies": 0}
+    store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    (entry,) = store["entries"]
+    assert entry["thesis"] == (
+        "Single producer (uncorroborated). "
+        "stranske/Doc-Lineage (2024-06-30): 1.75% a year, then 1.25% a year."
+    )
 
 
 def test_two_producers_give_one_group_and_one_discrepancy(tmp_path: Path) -> None:
@@ -1030,6 +1081,8 @@ def test_equal_length_value_lists_emit_one_discrepancy(tmp_path: Path) -> None:
     records = _load_jsonl(out_dir / "mosaic-records.jsonl")
     statements = [rec for rec in records if rec["record_type"] == "discrepancy"][0]["statements"]
     assert [stmt["values"] for stmt in statements] == [[0.0175], [0.0125]]
+    store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    assert store["entries"][0]["thesis"].startswith("Sources differ.")
 
 
 def test_within_tolerance_values_emit_no_discrepancy(tmp_path: Path) -> None:
