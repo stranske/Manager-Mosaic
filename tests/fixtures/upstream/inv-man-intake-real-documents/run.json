@@ -1,0 +1,32 @@
+{
+  "actor": {
+    "id": "inv-man-ingest-real-documents",
+    "intent": "headless intake-to-score run for real documents",
+    "kind": "ci"
+  },
+  "evidence_refs": ["evidence-inv-1"],
+  "github_issue": "stranske/Inv-Man-Intake#474",
+  "identity_refs": ["fund:bpea_private_equity_fund_ix"],
+  "inputs": {
+    "document_ids": ["document:5265b5a5239084219d478622d17cca64689079b187f84e427fc22313d3ac5638"],
+    "file_count": 1,
+    "firm_id": "firm_bpea",
+    "fund_id": "fund_bpea_private_equity_fund_ix",
+    "package_id": "pkg_real_doc",
+    "refs": ["ref:package:pkg_real_doc"],
+    "status": "received",
+    "validated": true
+  },
+  "outputs": {
+    "artifact_ids": ["run.json", "evidence-inv-1.json"],
+    "manifest_ref": "artifact:manifest.json",
+    "summary": {"field_count": 1}
+  },
+  "provenance": {"platform": "macOS", "provider": "doc-lineage", "python_version": "3.14.3", "tool": "inv-man-ingest", "tool_version": "0.1.0"},
+  "repo": "stranske/Inv-Man-Intake",
+  "run_id": "run_real_doc_inv_man",
+  "schema_version": "run-contract/v1",
+  "status": "success",
+  "tool": "inv-man-ingest",
+  "warnings": []
+}

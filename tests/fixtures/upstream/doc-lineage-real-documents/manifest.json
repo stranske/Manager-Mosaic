@@ -1,0 +1,13 @@
+{
+  "artifacts": [
+    {"artifact_id": "evidence-1", "bytes": 500, "kind": "evidence", "media_type": "application/json", "name": "evidence-1.json", "path": "evidence-1.json", "sha256": "evidence-1-sha"},
+    {"artifact_id": "evidence-2", "bytes": 500, "kind": "evidence", "media_type": "application/json", "name": "evidence-2.json", "path": "evidence-2.json", "sha256": "evidence-2-sha"},
+    {"artifact_id": "facts", "bytes": 2618, "kind": "tracked_variables", "media_type": "application/json", "name": "facts.json", "path": "facts.json", "sha256": "47b397bc096d299fa7293b6f870fb1a400ecd22c810682dcc0e43f6b0dde47e1"},
+    {"artifact_id": "run", "bytes": 1177, "kind": "envelope", "media_type": "application/json", "name": "run.json", "path": "run.json", "sha256": "run-sha"},
+    {"artifact_id": "source-b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e", "bytes": 38, "kind": "data", "media_type": "application/pdf", "name": "real_doc.pdf", "path": "source/real_doc.pdf", "sha256": "b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"}
+  ],
+  "git_sha": null,
+  "run_id": "sha256:doc-lineage-real-documents-run",
+  "schema_version": "artifact-manifest/v1",
+  "tool": "doc-lineage-real-documents"
+}

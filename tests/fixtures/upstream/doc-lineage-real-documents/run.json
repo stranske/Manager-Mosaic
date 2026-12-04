@@ -1,0 +1,31 @@
+{
+  "actor": {
+    "id": "doc-lineage-real-documents",
+    "intent": "emit real document run with typed management fee facts",
+    "kind": "recipe"
+  },
+  "evidence_refs": ["evidence-1", "evidence-2"],
+  "github_issue": "stranske/Doc-Lineage#231",
+  "identity_refs": ["fund:bpea_private_equity_fund_ix"],
+  "inputs": {
+    "refs": ["sha256:b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"],
+    "summary": {
+      "as_of": "2025-02-26",
+      "entity_ref": "fund:bpea_private_equity_fund_ix",
+      "source_filename": "real_doc.pdf"
+    },
+    "validated": true
+  },
+  "outputs": {
+    "artifact_ids": ["evidence-1", "evidence-2", "facts", "source-b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e", "run"],
+    "manifest_ref": "manifest.json",
+    "summary": {"evidence_count": 2, "fact_count": 2, "unresolved_count": 0}
+  },
+  "provenance": {"git_sha": null, "platform": "darwin", "python_version": "3.14.3", "tool_version": "0.1.0"},
+  "repo": "stranske/Doc-Lineage",
+  "run_id": "sha256:doc-lineage-real-documents-run",
+  "schema_version": "run-contract/v1",
+  "status": "success",
+  "tool": "doc-lineage-real-documents",
+  "warnings": []
+}

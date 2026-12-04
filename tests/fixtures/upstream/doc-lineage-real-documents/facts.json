@@ -1,0 +1,89 @@
+{
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "as_of": "2025-02-26",
+      "as_reported_unit": "percent_per_year",
+      "as_reported_value": 1.55,
+      "document_id": "document:b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e",
+      "entity_ref": "fund:bpea_private_equity_fund_ix",
+      "evidence": {
+        "evidence_id": "evidence-1",
+        "excerpt": "Management fee rates",
+        "fact_ref": "var-1",
+        "locator": {
+          "page": 1
+        },
+        "method": "text",
+        "schema_version": "evidence-object/v1",
+        "source_id": "b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"
+      },
+      "ontology_key": "fees.management_fee_rate",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 1
+          },
+          "source_id": "b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"
+        },
+        "mirror": {
+          "blob_path": "source/real_doc.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "step": 0,
+      "step_label": "Rate 1",
+      "text_basis": "native",
+      "unit": "ratio_per_year",
+      "value": 0.0155,
+      "value_text": "1.55%",
+      "variable_id": "var-1"
+    },
+    {
+      "as_of": "2025-02-26",
+      "as_reported_unit": "percent_per_year",
+      "as_reported_value": 1.35,
+      "document_id": "document:b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e",
+      "entity_ref": "fund:bpea_private_equity_fund_ix",
+      "evidence": {
+        "evidence_id": "evidence-2",
+        "excerpt": "Management fee rates",
+        "fact_ref": "var-2",
+        "locator": {
+          "page": 1
+        },
+        "method": "text",
+        "schema_version": "evidence-object/v1",
+        "source_id": "b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"
+      },
+      "ontology_key": "fees.management_fee_rate",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 1
+          },
+          "source_id": "b0dd3ee20c7472fca175e74ed14dfa3f35c2fd5d0263683b5eee231098d0358e"
+        },
+        "mirror": {
+          "blob_path": "source/real_doc.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "step": 1,
+      "step_label": "Rate 2",
+      "text_basis": "native",
+      "unit": "ratio_per_year",
+      "value": 0.0135,
+      "value_text": "1.35%",
+      "variable_id": "var-2"
+    }
+  ],
+  "producer": "stranske/Doc-Lineage",
+  "schema_version": "fact-set/v1"
+}

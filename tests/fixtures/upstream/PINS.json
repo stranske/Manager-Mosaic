@@ -25,6 +25,32 @@
       "facts_sha256": "10a893ac037e424b8662d011f9265fb12b1703526aaee9bb75f08057731d73a3",
       "name": "inv-man-intake",
       "repo": "stranske/Inv-Man-Intake"
+    },
+    {
+      "command": [
+        "bash",
+        "scripts/emit_real_document_run.sh",
+        "{output}"
+      ],
+      "commit": "f1988db038b0151eb9c57f925ccfd60eacb2d571",
+      "extras": [],
+      "facts_sha256": "6b154b9839e34b1372273f881f3e1d06d25df6d8bde97d1cf1544a5d8a3425d0",
+      "name": "doc-lineage-real-documents",
+      "repo": "stranske/Doc-Lineage"
+    },
+    {
+      "command": [
+        "bash",
+        "scripts/emit_real_document_run.sh",
+        "{output}"
+      ],
+      "commit": "7549a96475df1173108b334bbc3553c127ae7465",
+      "extras": [
+        "extraction-doc-lineage"
+      ],
+      "facts_sha256": "7427dbc27c9eab925c7d6fb78e5cfa17406b0128866221e4bdf21ad065d84d28",
+      "name": "inv-man-intake-real-documents",
+      "repo": "stranske/Inv-Man-Intake"
     }
   ]
 }

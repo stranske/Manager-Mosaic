@@ -98,8 +98,17 @@ def test_joins_file_declares_j1_and_j2() -> None:
     joins_payload = json.loads(JOINS_PATH.read_text(encoding="utf-8"))
     joins = joins_payload["joins"]
 
-    assert len(joins) == 2
-    assert [(join["id"], join["upstream"], join["stage"]) for join in joins] == [
-        ("J1R", "stranske/Doc-Lineage", "fixtures"),
-        ("J2R", "stranske/Inv-Man-Intake", "fixtures"),
+    fixture_joins = [join for join in joins if join["stage"] == "fixtures"]
+    assert len(fixture_joins) == 2
+    assert [(join["id"], join["upstream"], join["stage"]) for join in fixture_joins] == [
+        ("J1", "stranske/Doc-Lineage", "fixtures"),
+        ("J2", "stranske/Inv-Man-Intake", "fixtures"),
     ]
+
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    defined_functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    for join in fixture_joins:
+        test_file, sep, func_name = join["test"].partition("::")
+        assert sep == "::"
+        assert test_file == "tests/test_join_reference_runs.py"
+        assert func_name in defined_functions

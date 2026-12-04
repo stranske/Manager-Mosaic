@@ -1,0 +1,12 @@
+{
+  "artifacts": [
+    {"artifact_id": "evidence-inv-1.json", "bytes": 500, "kind": "evidence", "media_type": "application/json", "name": "evidence-inv-1.json", "path": "evidence-inv-1.json", "sha256": "evidence-inv-1-sha"},
+    {"artifact_id": "facts.json", "bytes": 1436, "kind": "tracked_variables", "media_type": "application/json", "name": "facts.json", "path": "facts.json", "sha256": "7427dbc27c9eab925c7d6fb78e5cfa17406b0128866221e4bdf21ad065d84d28"},
+    {"artifact_id": "run.json", "bytes": 1116, "kind": "envelope", "media_type": "application/json", "name": "run.json", "path": "run.json", "sha256": "run-inv-sha"},
+    {"artifact_id": "source-5265b5a5239084219d478622d17cca64689079b187f84e427fc22313d3ac5638", "bytes": 42, "kind": "data", "media_type": "application/pdf", "name": "real_doc.pdf", "path": "source/real_doc.pdf", "sha256": "5265b5a5239084219d478622d17cca64689079b187f84e427fc22313d3ac5638"}
+  ],
+  "run_id": "run_real_doc_inv_man",
+  "schema_version": "artifact-manifest/v1",
+  "tool": "inv-man-ingest",
+  "trace_id": "trace_real_doc"
+}

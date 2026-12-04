@@ -26,7 +26,7 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
 def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
     counts = import_runs(
-        [UPSTREAM_DIR / "doc-lineage", UPSTREAM_DIR / "inv-man-intake"],
+        [UPSTREAM_DIR / "doc-lineage-real-documents", UPSTREAM_DIR / "inv-man-intake-real-documents"],
         out_dir,
     )
 
@@ -39,13 +39,13 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
     assert len(records) == 4
     assert len(fact_records) == 3
     assert all(rec["unit"] == "ratio_per_year" for rec in fact_records)
-    assert all(rec["entity_ref"] == "fund:summit_arc_special_situations" for rec in fact_records)
+    assert all(rec["entity_ref"] == "fund:bpea_private_equity_fund_ix" for rec in fact_records)
 
     assert len(discrepancy_records) == 1
     statements = discrepancy_records[0]["statements"]
     assert [(stmt["producer"], stmt["as_of"], stmt["values"]) for stmt in statements] == [
-        ("stranske/Doc-Lineage", "2024-06-30", [0.0175, 0.0125]),
-        ("stranske/Inv-Man-Intake", "2026-03-04", [0.0125]),
+        ("stranske/Doc-Lineage", "2025-02-26", [0.0155, 0.0135]),
+        ("stranske/Inv-Man-Intake", "2025-01-23", [0.017]),
     ]
 
 
@@ -53,8 +53,8 @@ def test_altered_unit_is_refused(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    copied_run = tmp_path / "inv-man-intake"
-    shutil.copytree(UPSTREAM_DIR / "inv-man-intake", copied_run)
+    copied_run = tmp_path / "inv-man-intake-real-documents"
+    shutil.copytree(UPSTREAM_DIR / "inv-man-intake-real-documents", copied_run)
 
     facts_path = copied_run / "facts.json"
     payload = json.loads(facts_path.read_text(encoding="utf-8"))
@@ -98,15 +98,16 @@ def test_joins_file_declares_j1r_and_j2r() -> None:
     joins_payload = json.loads(JOINS_PATH.read_text(encoding="utf-8"))
     joins = joins_payload["joins"]
 
-    assert len(joins) == 2
-    assert [(join["id"], join["upstream"], join["stage"]) for join in joins] == [
-        ("J1R", "stranske/Doc-Lineage", "fixtures"),
-        ("J2R", "stranske/Inv-Man-Intake", "fixtures"),
+    real_doc_joins = [join for join in joins if join["stage"] == "real_documents"]
+    assert len(real_doc_joins) == 2
+    assert [(join["id"], join["upstream"], join["stage"]) for join in real_doc_joins] == [
+        ("J1R", "stranske/Doc-Lineage", "real_documents"),
+        ("J2R", "stranske/Inv-Man-Intake", "real_documents"),
     ]
 
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
     defined_functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
-    for join in joins:
+    for join in real_doc_joins:
         test_file, sep, func_name = join["test"].partition("::")
         assert sep == "::"
         assert test_file == "tests/test_join_real_documents.py"
