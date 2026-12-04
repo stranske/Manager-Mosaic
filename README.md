@@ -24,7 +24,7 @@ The command prints `{"discrepancies": ..., "facts": ..., "groups": ...}` as one 
 
 ## Upstream reference runs
 
-`tests/fixtures/upstream/` holds committed copies of the reference run folders (`facts.json`, `run.json`, `manifest.json`, and `source/`) emitted by `stranske/Doc-Lineage` and `stranske/Inv-Man-Intake` at the commits pinned in `tests/fixtures/upstream/PINS.json`. Offline join tests in `tests/test_join_reference_runs.py` import these folders directly without network access.
+`tests/fixtures/upstream/` holds committed copies of the reference run folders (`facts.json`, `run.json`, `manifest.json`, and `source/`) emitted by `stranske/Doc-Lineage` and `stranske/Inv-Man-Intake` at the commits pinned in `tests/fixtures/upstream/PINS.json`. Offline join tests in `tests/test_join_reference_runs.py` and `tests/test_join_real_documents.py` import these folders directly without network access.
 
 To regenerate the committed folders from their pinned commits (requires network access and Python 3.13+):
 
@@ -34,7 +34,7 @@ python scripts/refresh_upstream_fixtures.py
 
 Pass `--name <name>` to refresh a single producer, or `--name <name> --commit <sha>` to move a pin to another commit.
 
-`interop/joins.json` declares the verified cross-repo joins (`J1` for `stranske/Doc-Lineage` and `J2` for `stranske/Inv-Man-Intake`) at stage `fixtures`, linking each upstream producer to its join test.
+`interop/joins.json` declares the verified cross-repo joins: `J1`/`J2` for `stranske/Doc-Lineage`/`stranske/Inv-Man-Intake` at stage `fixtures`, and `J1R`/`J2R` for the same producers at stage `real_documents`, linking each upstream producer to its join test.
 
 ## What it is and is not
 

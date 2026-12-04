@@ -1,0 +1,120 @@
+{
+  "artifacts": [
+    {
+      "artifact_id": "evidence-18ededec9dec30fe92e21d7dac32b9f54831e5dc7c54834209c7b053bb0ae55c.json",
+      "bytes": 316,
+      "kind": "evidence",
+      "name": "evidence-18ededec9dec30fe92e21d7dac32b9f54831e5dc7c54834209c7b053bb0ae55c.json",
+      "path": "evidence-18ededec9dec30fe92e21d7dac32b9f54831e5dc7c54834209c7b053bb0ae55c.json",
+      "sha256": "902c63aec2357c4f7c38713048b6a784522bc4a499c2a9ee6077b2b24a37e905"
+    },
+    {
+      "artifact_id": "evidence-20a06665d703ca1f75dd35095b0629dad210f66715750c9bdfd507b7794d3dcc.json",
+      "bytes": 309,
+      "kind": "evidence",
+      "name": "evidence-20a06665d703ca1f75dd35095b0629dad210f66715750c9bdfd507b7794d3dcc.json",
+      "path": "evidence-20a06665d703ca1f75dd35095b0629dad210f66715750c9bdfd507b7794d3dcc.json",
+      "sha256": "7ec60305739b819ece49cde83c6bd81741f915474610904dba875670fb57e1ed"
+    },
+    {
+      "artifact_id": "evidence-56c86ba35405a60b9fccac96794c7ca1b5a477d6b428b89ed919360a215e6b6a.json",
+      "bytes": 342,
+      "kind": "evidence",
+      "name": "evidence-56c86ba35405a60b9fccac96794c7ca1b5a477d6b428b89ed919360a215e6b6a.json",
+      "path": "evidence-56c86ba35405a60b9fccac96794c7ca1b5a477d6b428b89ed919360a215e6b6a.json",
+      "sha256": "59240fed65c344fed148201a75adb67e7c6ef689839d606bd956e90e4d3a5758"
+    },
+    {
+      "artifact_id": "evidence-6c6443bf6751293ea5bb7204af26550522de0b82684a4bbf1264314e6d22d377.json",
+      "bytes": 301,
+      "kind": "evidence",
+      "name": "evidence-6c6443bf6751293ea5bb7204af26550522de0b82684a4bbf1264314e6d22d377.json",
+      "path": "evidence-6c6443bf6751293ea5bb7204af26550522de0b82684a4bbf1264314e6d22d377.json",
+      "sha256": "16cd20803c94d80b5f51013bf232573159cb2d09723dbe489d3d4bbeb77f240a"
+    },
+    {
+      "artifact_id": "evidence-8e1080cf4c2b92118f14ab08ff045f35b577ec41e3ac78ca5bce3b2a0192aa8c.json",
+      "bytes": 344,
+      "kind": "evidence",
+      "name": "evidence-8e1080cf4c2b92118f14ab08ff045f35b577ec41e3ac78ca5bce3b2a0192aa8c.json",
+      "path": "evidence-8e1080cf4c2b92118f14ab08ff045f35b577ec41e3ac78ca5bce3b2a0192aa8c.json",
+      "sha256": "bf0126d95857ffbba605ab78311befe131e08b6ca3f78f9fa80d20067a73741c"
+    },
+    {
+      "artifact_id": "evidence-9f7ca6720e20565ee8d233896c47782077a41c7af88e9400753613b9b84193fe.json",
+      "bytes": 390,
+      "kind": "evidence",
+      "name": "evidence-9f7ca6720e20565ee8d233896c47782077a41c7af88e9400753613b9b84193fe.json",
+      "path": "evidence-9f7ca6720e20565ee8d233896c47782077a41c7af88e9400753613b9b84193fe.json",
+      "sha256": "aecd4e203a6ae4d33003cac2d39114aabe7d60464d683c15a199ad738e73362f"
+    },
+    {
+      "artifact_id": "evidence-ab0400ee3bc71f41c7b9ea45584a01862575543e80bfbe73fa68bf05238343fb.json",
+      "bytes": 397,
+      "kind": "evidence",
+      "name": "evidence-ab0400ee3bc71f41c7b9ea45584a01862575543e80bfbe73fa68bf05238343fb.json",
+      "path": "evidence-ab0400ee3bc71f41c7b9ea45584a01862575543e80bfbe73fa68bf05238343fb.json",
+      "sha256": "9ccffe44718347c4482ecb258870aca523b604a75cc643975a861b6f172ddedc"
+    },
+    {
+      "artifact_id": "explainability.json",
+      "bytes": 115,
+      "kind": "evidence",
+      "name": "explainability.json",
+      "path": "explainability.json",
+      "sha256": "64bfb83215d41a3d01e19e5653f162b63bbf48e186c8fb4e96712db2b73a6620"
+    },
+    {
+      "artifact_id": "facts.json",
+      "bytes": 1639,
+      "kind": "tracked_variables",
+      "name": "facts.json",
+      "path": "facts.json",
+      "sha256": "d1d1d1e2640929689adfb24ac2e8adb5de55ab5e85ff5cf59e22f4a695af902c"
+    },
+    {
+      "artifact_id": "metadata.json",
+      "bytes": 887,
+      "kind": "data",
+      "name": "metadata.json",
+      "path": "metadata.json",
+      "sha256": "6a4e43166288644933880257c26e48e5db982c3ac5f6dd7f5587943d12709262"
+    },
+    {
+      "artifact_id": "run.json",
+      "bytes": 13341,
+      "kind": "envelope",
+      "name": "run.json",
+      "path": "run.json",
+      "sha256": "117d0bc3edea04db27d6ac7f67cdbb939843008d5a1d85f60233a4e623a3adeb"
+    },
+    {
+      "artifact_id": "source/nj-doi-2025-01-23-bpea-ix.pdf",
+      "bytes": 876067,
+      "kind": "other",
+      "name": "source/nj-doi-2025-01-23-bpea-ix.pdf",
+      "path": "source/nj-doi-2025-01-23-bpea-ix.pdf",
+      "sha256": "7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
+    },
+    {
+      "artifact_id": "threshold-summary.json",
+      "bytes": 412,
+      "kind": "report",
+      "name": "threshold-summary.json",
+      "path": "threshold-summary.json",
+      "sha256": "49db24f3a4a01f1efbef5d49125de02896066c33546303e28d733d075e955a3d"
+    },
+    {
+      "artifact_id": "validation-queue.json",
+      "bytes": 484,
+      "kind": "data",
+      "name": "validation-queue.json",
+      "path": "validation-queue.json",
+      "sha256": "c402381a4e0a146166f40c19c778fda5c75860642640482842a18756b6c89087"
+    }
+  ],
+  "run_id": "run_440d8ec60b75701eaf01942832fffd33",
+  "schema_version": "artifact-manifest/v1",
+  "tool": "inv-man-ingest",
+  "trace_id": "trace_02bcc88ea7064d568de408ec00d95e5a"
+}

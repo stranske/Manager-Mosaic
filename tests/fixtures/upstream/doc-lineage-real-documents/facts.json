@@ -1,0 +1,95 @@
+{
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "as_of": "2025-02-26",
+      "as_reported_unit": "percent_per_year",
+      "as_reported_value": 1.55,
+      "document_id": "document:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3",
+      "entity_ref": "fund:bpea_private_equity_fund_ix",
+      "evidence": {
+        "evidence_id": "80f4974bae94632a0bf136c3ad75f82e",
+        "excerpt": "\uf0b7 Diversity: EQT integrates diversity and inclusion into its investment and ownership processes through a structured sustainability framework that evaluates and enhances diversity practices within portfolio companies. The firm has launched a data-driven talent retention project to analyze attrition drivers and strengthen diversity efforts across portfolio companies. Additionally, EQT tracks and reports diversity metrics in its Investment Advisor reports and sustainability disclosures, reinforcing transparency and accountability in its diversity commitments. FEES: Fees are aligned with industry standards. \uf0b7 Management Fee: 1.55% of capital commitments during the investment period, including a 15bps first-close discount. Afterward, 1.35% of invested capital. \uf0b7 Carried Interest: 20% after an 8% preferred return, with a 100% GP catch-up. The waterfall follows a deal-by-deal calculation.",
+        "fact_ref": "var:c2cfaf545e83a37c4753714b0d45ccd59dd5045a10ea5c2e8886a06a9f7c0c8a",
+        "locator": {
+          "order": 17,
+          "page": 2
+        },
+        "method": "text",
+        "schema_version": "evidence-object/v1",
+        "source_id": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+      },
+      "ontology_family": "clause",
+      "ontology_key": "fees.management_fee_rate",
+      "provenance": {
+        "document": {
+          "locator": {
+            "order": 17,
+            "page": 2
+          },
+          "source_id": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+        },
+        "mirror": {
+          "blob_path": "source/bpea-ix-staff-memo.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=3"
+        }
+      },
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "step": 0,
+      "step_label": "investment period",
+      "text_basis": "native",
+      "unit": "ratio_per_year",
+      "value": 0.0155,
+      "value_text": "Management Fee: 1.55% of capital commitments during the investment period, including a 15bps first-close discount. Afterward, 1.35% of invested capital.",
+      "variable_id": "var:c2cfaf545e83a37c4753714b0d45ccd59dd5045a10ea5c2e8886a06a9f7c0c8a"
+    },
+    {
+      "as_of": "2025-02-26",
+      "as_reported_unit": "percent_per_year",
+      "as_reported_value": 1.35,
+      "document_id": "document:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3",
+      "entity_ref": "fund:bpea_private_equity_fund_ix",
+      "evidence": {
+        "evidence_id": "e5b07dc282228a76f3c97c02e918275f",
+        "excerpt": "\uf0b7 Diversity: EQT integrates diversity and inclusion into its investment and ownership processes through a structured sustainability framework that evaluates and enhances diversity practices within portfolio companies. The firm has launched a data-driven talent retention project to analyze attrition drivers and strengthen diversity efforts across portfolio companies. Additionally, EQT tracks and reports diversity metrics in its Investment Advisor reports and sustainability disclosures, reinforcing transparency and accountability in its diversity commitments. FEES: Fees are aligned with industry standards. \uf0b7 Management Fee: 1.55% of capital commitments during the investment period, including a 15bps first-close discount. Afterward, 1.35% of invested capital. \uf0b7 Carried Interest: 20% after an 8% preferred return, with a 100% GP catch-up. The waterfall follows a deal-by-deal calculation.",
+        "fact_ref": "var:22870f82857863611d0ea9a9eaf451a1eec44b94814e545d118e238822d6dbfb",
+        "locator": {
+          "order": 17,
+          "page": 2
+        },
+        "method": "text",
+        "schema_version": "evidence-object/v1",
+        "source_id": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+      },
+      "ontology_family": "clause",
+      "ontology_key": "fees.management_fee_rate",
+      "provenance": {
+        "document": {
+          "locator": {
+            "order": 17,
+            "page": 2
+          },
+          "source_id": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+        },
+        "mirror": {
+          "blob_path": "source/bpea-ix-staff-memo.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=3"
+        }
+      },
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "step": 1,
+      "step_label": "thereafter",
+      "text_basis": "native",
+      "unit": "ratio_per_year",
+      "value": 0.0135,
+      "value_text": "Management Fee: 1.55% of capital commitments during the investment period, including a 15bps first-close discount. Afterward, 1.35% of invested capital.",
+      "variable_id": "var:22870f82857863611d0ea9a9eaf451a1eec44b94814e545d118e238822d6dbfb"
+    }
+  ],
+  "producer": "stranske/Doc-Lineage",
+  "schema_version": "fact-set/v1"
+}

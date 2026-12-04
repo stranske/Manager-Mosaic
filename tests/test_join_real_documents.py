@@ -1,0 +1,136 @@
+"""Offline join tests importing real producer reference run folders."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from manager_mosaic.importer import FactFileError, import_runs, main
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM_DIR = REPO_ROOT / "tests" / "fixtures" / "upstream"
+PINS_PATH = UPSTREAM_DIR / "PINS.json"
+JOINS_PATH = REPO_ROOT / "interop" / "joins.json"
+
+
+def _load_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> None:
+    out_dir = tmp_path / "out"
+    counts = import_runs(
+        [
+            UPSTREAM_DIR / "doc-lineage-real-documents",
+            UPSTREAM_DIR / "inv-man-intake-real-documents",
+        ],
+        out_dir,
+    )
+
+    assert counts == {"groups": 1, "facts": 3, "discrepancies": 1}
+
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    fact_records = [rec for rec in records if rec["record_type"] == "fact"]
+    discrepancy_records = [rec for rec in records if rec["record_type"] == "discrepancy"]
+
+    assert len(records) == 4
+    assert len(fact_records) == 3
+    assert all(rec["unit"] == "ratio_per_year" for rec in fact_records)
+    assert all(rec["entity_ref"] == "fund:bpea_private_equity_fund_ix" for rec in fact_records)
+
+    doc_lineage_doc_id = "document:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+    inv_man_doc_id = "document:7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
+    doc_ids = {rec["document_id"] for rec in fact_records}
+    assert doc_ids == {doc_lineage_doc_id, inv_man_doc_id}
+
+    for rec in fact_records:
+        if rec["producer"] == "stranske/Doc-Lineage":
+            assert rec["document_id"] == doc_lineage_doc_id
+        elif rec["producer"] == "stranske/Inv-Man-Intake":
+            assert rec["document_id"] == inv_man_doc_id
+
+    assert len(discrepancy_records) == 1
+    statements = discrepancy_records[0]["statements"]
+    assert [(stmt["producer"], stmt["as_of"], stmt["values"]) for stmt in statements] == [
+        ("stranske/Doc-Lineage", "2025-02-26", [0.0155, 0.0135]),
+        ("stranske/Inv-Man-Intake", "2025-01-23", [0.017]),
+    ]
+
+
+def test_altered_unit_is_refused(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    copied_run = tmp_path / "inv-man-intake-real-documents"
+    shutil.copytree(UPSTREAM_DIR / "inv-man-intake-real-documents", copied_run)
+
+    facts_path = copied_run / "facts.json"
+    payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    assert len(payload["facts"]) == 1
+    payload["facts"][0]["unit"] = "percent_per_year"
+    facts_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    expected_msg = (
+        "unit must be 'ratio_per_year' for 'fees.management_fee_rate', got 'percent_per_year'"
+    )
+
+    with pytest.raises(FactFileError, match=expected_msg):
+        import_runs([copied_run], out_dir)
+    assert not out_dir.exists()
+
+    rc = main([str(copied_run), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert expected_msg in captured.err
+    assert not out_dir.exists()
+
+
+def test_committed_fact_files_match_their_pins() -> None:
+    pins_payload = json.loads(PINS_PATH.read_text(encoding="utf-8"))
+    pins = pins_payload["pins"]
+    assert pins
+    expected_pin_names = {
+        "doc-lineage",
+        "inv-man-intake",
+        "doc-lineage-real-documents",
+        "inv-man-intake-real-documents",
+    }
+    assert {entry["name"] for entry in pins} == expected_pin_names
+
+    for entry in pins:
+        facts_path = UPSTREAM_DIR / entry["name"] / "facts.json"
+        assert facts_path.is_file(), f"Missing committed facts.json for {entry['name']}"
+
+        actual_sha = hashlib.sha256(facts_path.read_bytes()).hexdigest()
+        assert actual_sha == entry["facts_sha256"]
+
+        facts_payload = json.loads(facts_path.read_text(encoding="utf-8"))
+        assert facts_payload["producer"] == entry["repo"]
+
+
+def test_joins_file_declares_j1r_and_j2r() -> None:
+    joins_payload = json.loads(JOINS_PATH.read_text(encoding="utf-8"))
+    joins = joins_payload["joins"]
+
+    real_doc_joins = [join for join in joins if join["stage"] == "real_documents"]
+    assert len(real_doc_joins) == 2
+    assert [(join["id"], join["upstream"], join["stage"]) for join in real_doc_joins] == [
+        ("J1R", "stranske/Doc-Lineage", "real_documents"),
+        ("J2R", "stranske/Inv-Man-Intake", "real_documents"),
+    ]
+
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    defined_functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    for join in real_doc_joins:
+        test_file, sep, func_name = join["test"].partition("::")
+        assert sep == "::"
+        assert test_file == "tests/test_join_real_documents.py"
+        assert func_name in defined_functions
+        assert func_name == "test_real_documents_give_one_group_and_one_discrepancy"

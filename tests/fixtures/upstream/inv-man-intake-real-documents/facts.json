@@ -1,0 +1,48 @@
+{
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "as_of": "2025-01-23",
+      "as_reported_unit": "percent_per_year",
+      "as_reported_value": 1.7,
+      "confidence": 0.82,
+      "document_id": "document:7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3",
+      "entity_ref": "fund:bpea_private_equity_fund_ix",
+      "evidence": {
+        "confidence": 0.82,
+        "evidence_id": "evidence:sha256:3f5f816feba07ae68e37f09e84e4847195fd898e0e6f139efbd7cacb9fb33af6",
+        "excerpt": "Management Fee: 1.70%",
+        "fact_ref": "var:2ff4fc0c53483b83f628efae97a7b88d130c4b00f214ad8679896c4412b5ebc8",
+        "locator": {
+          "page": 3
+        },
+        "method": "text",
+        "schema_version": "evidence-object/v1",
+        "source_id": "7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
+      },
+      "ontology_key": "fees.management_fee_rate",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 3
+          },
+          "source_id": "7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
+        },
+        "mirror": {
+          "blob_path": "source/nj-doi-2025-01-23-bpea-ix.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=4"
+        }
+      },
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_year",
+      "value": 0.017,
+      "value_text": "1.70%",
+      "variable_id": "var:2ff4fc0c53483b83f628efae97a7b88d130c4b00f214ad8679896c4412b5ebc8"
+    }
+  ],
+  "producer": "stranske/Inv-Man-Intake",
+  "schema_version": "fact-set/v1"
+}

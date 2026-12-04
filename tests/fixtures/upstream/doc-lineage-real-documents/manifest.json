@@ -1,0 +1,53 @@
+{
+  "artifacts": [
+    {
+      "artifact_id": "evidence-80f4974bae94632a0bf136c3ad75f82e",
+      "bytes": 1265,
+      "kind": "evidence",
+      "media_type": "application/json",
+      "name": "evidence-80f4974bae94632a0bf136c3ad75f82e.json",
+      "path": "evidence-80f4974bae94632a0bf136c3ad75f82e.json",
+      "sha256": "9acef70c815d4abe8ecb443f2b9c9bc97c0e352f44bd11b5c52205a8823d9303"
+    },
+    {
+      "artifact_id": "evidence-e5b07dc282228a76f3c97c02e918275f",
+      "bytes": 1265,
+      "kind": "evidence",
+      "media_type": "application/json",
+      "name": "evidence-e5b07dc282228a76f3c97c02e918275f.json",
+      "path": "evidence-e5b07dc282228a76f3c97c02e918275f.json",
+      "sha256": "2ccf2ae0f3ce50adb49edaa88f916e9304ef858a2197435a7e33929d792b5bb2"
+    },
+    {
+      "artifact_id": "facts",
+      "bytes": 5283,
+      "kind": "tracked_variables",
+      "media_type": "application/json",
+      "name": "facts.json",
+      "path": "facts.json",
+      "sha256": "4862af77ab16f40f142a4a89cbc1468a9ba8eeb22ce197e0c0df45543867d0e8"
+    },
+    {
+      "artifact_id": "run",
+      "bytes": 1399,
+      "kind": "envelope",
+      "media_type": "application/json",
+      "name": "run.json",
+      "path": "run.json",
+      "sha256": "e43c011e1273d0440ab45a5521d36867adcd36a4733111308af83d6b69899db2"
+    },
+    {
+      "artifact_id": "source-176555769998f082",
+      "bytes": 544992,
+      "kind": "data",
+      "media_type": "application/pdf",
+      "name": "bpea-ix-staff-memo.pdf",
+      "path": "source/bpea-ix-staff-memo.pdf",
+      "sha256": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+    }
+  ],
+  "git_sha": null,
+  "run_id": "sha256:844338fa349458a757c589495d93750fb87044cab08b5ef98694215c9e7bb6e9",
+  "schema_version": "artifact-manifest/v1",
+  "tool": "doc-lineage-reference-run"
+}

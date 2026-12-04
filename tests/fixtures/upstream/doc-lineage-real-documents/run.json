@@ -1,0 +1,53 @@
+{
+  "actor": {
+    "id": "doc-lineage-reference-run",
+    "intent": "emit fleet-layout reference run with typed management fee facts",
+    "kind": "recipe"
+  },
+  "evidence_refs": [
+    "80f4974bae94632a0bf136c3ad75f82e",
+    "e5b07dc282228a76f3c97c02e918275f"
+  ],
+  "github_issue": "stranske/Doc-Lineage#231",
+  "identity_refs": [
+    "fund:bpea_private_equity_fund_ix"
+  ],
+  "inputs": {
+    "refs": [
+      "sha256:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+    ],
+    "summary": {
+      "as_of": "2025-02-26",
+      "entity_ref": "fund:bpea_private_equity_fund_ix",
+      "source_filename": "bpea-ix-staff-memo.pdf"
+    },
+    "validated": true
+  },
+  "outputs": {
+    "artifact_ids": [
+      "evidence-80f4974bae94632a0bf136c3ad75f82e",
+      "evidence-e5b07dc282228a76f3c97c02e918275f",
+      "facts",
+      "source-176555769998f082",
+      "run"
+    ],
+    "manifest_ref": "manifest.json",
+    "summary": {
+      "evidence_count": 2,
+      "fact_count": 2,
+      "unresolved_count": 0
+    }
+  },
+  "provenance": {
+    "git_sha": null,
+    "platform": "darwin",
+    "python_version": "3.13.13",
+    "tool_version": "0.1.0"
+  },
+  "repo": "stranske/Doc-Lineage",
+  "run_id": "sha256:844338fa349458a757c589495d93750fb87044cab08b5ef98694215c9e7bb6e9",
+  "schema_version": "run-contract/v1",
+  "status": "success",
+  "tool": "doc-lineage-reference-run",
+  "warnings": []
+}

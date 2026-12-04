@@ -1,0 +1,427 @@
+{
+  "actor": {
+    "id": "inv-man-ingest-reference-run",
+    "intent": "headless intake-to-score run",
+    "kind": "ci"
+  },
+  "artifact_refs": [
+    "run.json",
+    "metadata.json",
+    "threshold-summary.json",
+    "explainability.json",
+    "validation-queue.json",
+    "evidence-18ededec9dec30fe92e21d7dac32b9f54831e5dc7c54834209c7b053bb0ae55c.json",
+    "evidence-20a06665d703ca1f75dd35095b0629dad210f66715750c9bdfd507b7794d3dcc.json",
+    "evidence-56c86ba35405a60b9fccac96794c7ca1b5a477d6b428b89ed919360a215e6b6a.json",
+    "evidence-6c6443bf6751293ea5bb7204af26550522de0b82684a4bbf1264314e6d22d377.json",
+    "evidence-8e1080cf4c2b92118f14ab08ff045f35b577ec41e3ac78ca5bce3b2a0192aa8c.json",
+    "evidence-9f7ca6720e20565ee8d233896c47782077a41c7af88e9400753613b9b84193fe.json",
+    "evidence-ab0400ee3bc71f41c7b9ea45584a01862575543e80bfbe73fa68bf05238343fb.json",
+    "facts.json",
+    "source/nj-doi-2025-01-23-bpea-ix.pdf"
+  ],
+  "confidence_state": {
+    "auto_accept_fields": [],
+    "auto_pass_document": false,
+    "key_field_coverage_ratio": 0.3333333333333333
+  },
+  "documents": [
+    {
+      "disposition": {
+        "document_id": "pkg_real_nj_bpea_ix:doc:0",
+        "field_count": 4,
+        "file_name": "nj-doi-2025-01-23-bpea-ix.pdf",
+        "queue_item_id": null,
+        "reason": "primary_extracted",
+        "role": "primary",
+        "status": "analysed"
+      },
+      "document_id": "pkg_real_nj_bpea_ix:doc:0",
+      "file_name": "nj-doi-2025-01-23-bpea-ix.pdf"
+    }
+  ],
+  "escalation_state": {
+    "auto_pass_document": false,
+    "escalate": true,
+    "reason": "missing_mandatory_field:operations.aum"
+  },
+  "evidence_refs": [
+    "evidence:sha256:18ededec9dec30fe92e21d7dac32b9f54831e5dc7c54834209c7b053bb0ae55c",
+    "evidence:sha256:20a06665d703ca1f75dd35095b0629dad210f66715750c9bdfd507b7794d3dcc",
+    "evidence:sha256:56c86ba35405a60b9fccac96794c7ca1b5a477d6b428b89ed919360a215e6b6a",
+    "evidence:sha256:6c6443bf6751293ea5bb7204af26550522de0b82684a4bbf1264314e6d22d377",
+    "evidence:sha256:8e1080cf4c2b92118f14ab08ff045f35b577ec41e3ac78ca5bce3b2a0192aa8c",
+    "evidence:sha256:9f7ca6720e20565ee8d233896c47782077a41c7af88e9400753613b9b84193fe",
+    "evidence:sha256:ab0400ee3bc71f41c7b9ea45584a01862575543e80bfbe73fa68bf05238343fb"
+  ],
+  "explainability": {
+    "overall_score": null,
+    "reason": "evidence_backed_score_components_unavailable",
+    "status": "unavailable"
+  },
+  "fields": [
+    {
+      "confidence": 0.82,
+      "key": "manager.name",
+      "location": {
+        "bbox": null,
+        "image_index": null,
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 1,
+        "table_index": null
+      },
+      "method": "doc-lineage:text_layer",
+      "snippet": "manager that can help produce strong returns for the private equity portfolio",
+      "snippet_metadata": {
+        "char_end": 1079,
+        "char_start": 1002,
+        "kind": "regex-match"
+      },
+      "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+      "source_page": 1,
+      "value": "that can help produce strong returns for the private equity portfolio"
+    },
+    {
+      "confidence": 0.82,
+      "key": "strategy.name",
+      "location": {
+        "bbox": null,
+        "image_index": null,
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 1,
+        "table_index": null
+      },
+      "method": "doc-lineage:text_layer",
+      "snippet": "strategy enable them to find attractive opportunities regardless of economic cycles",
+      "snippet_metadata": {
+        "char_end": 1683,
+        "char_start": 1600,
+        "kind": "regex-match"
+      },
+      "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+      "source_page": 1,
+      "value": "enable them to find attractive opportunities regardless of economic cycles"
+    },
+    {
+      "confidence": 0.82,
+      "key": "benchmark.name",
+      "location": {
+        "bbox": null,
+        "image_index": null,
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 1,
+        "table_index": null
+      },
+      "method": "doc-lineage:text_layer",
+      "snippet": "benchmarked against Pan-Asian",
+      "snippet_metadata": {
+        "char_end": 1371,
+        "char_start": 1342,
+        "kind": "regex-match"
+      },
+      "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+      "source_page": 1,
+      "value": "ed against Pan-Asian"
+    },
+    {
+      "confidence": 0.82,
+      "key": "terms.management_fee",
+      "location": {
+        "bbox": null,
+        "image_index": null,
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 4,
+        "table_index": null
+      },
+      "method": "doc-lineage:text_layer",
+      "snippet": "Management Fee: 1.70%",
+      "snippet_metadata": {
+        "char_end": 885,
+        "char_start": 864,
+        "kind": "regex-match"
+      },
+      "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+      "source_page": 4,
+      "value": "1.70%"
+    },
+    {
+      "confidence": 1.0,
+      "key": "confidence.document.key_field_coverage_ratio",
+      "location": null,
+      "method": "threshold-summary",
+      "snippet": null,
+      "snippet_metadata": null,
+      "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+      "source_page": 0,
+      "value": "0.3333"
+    },
+    {
+      "confidence": 1.0,
+      "key": "confidence.document.auto_pass",
+      "location": null,
+      "method": "threshold-summary",
+      "snippet": null,
+      "snippet_metadata": null,
+      "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+      "source_page": 0,
+      "value": "false"
+    },
+    {
+      "confidence": 1.0,
+      "key": "confidence.document.escalation_reason",
+      "location": null,
+      "method": "threshold-summary",
+      "snippet": null,
+      "snippet_metadata": null,
+      "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+      "source_page": 0,
+      "value": "missing_mandatory_field:operations.aum"
+    }
+  ],
+  "final_score": null,
+  "github_issue": "stranske/Inv-Man-Intake#474",
+  "identity_refs": [
+    "manager:eqt",
+    "fund:bpea_private_equity_fund_ix"
+  ],
+  "inputs": {
+    "document_ids": [
+      "pkg_real_nj_bpea_ix:doc:0"
+    ],
+    "file_count": 1,
+    "firm_id": "firm_eqt",
+    "fund_id": "fund_bpea_private_equity_fund_ix",
+    "package_id": "pkg_real_nj_bpea_ix",
+    "refs": [
+      "ref:package:pkg_real_nj_bpea_ix"
+    ],
+    "status": "received",
+    "validated": true
+  },
+  "latency": {
+    "wall_ms": 1
+  },
+  "latency_ms": 1,
+  "manifest": "artifact:manifest.json",
+  "outputs": {
+    "artifact_ids": [
+      "run.json",
+      "metadata.json",
+      "threshold-summary.json",
+      "explainability.json",
+      "validation-queue.json",
+      "evidence-18ededec9dec30fe92e21d7dac32b9f54831e5dc7c54834209c7b053bb0ae55c.json",
+      "evidence-20a06665d703ca1f75dd35095b0629dad210f66715750c9bdfd507b7794d3dcc.json",
+      "evidence-56c86ba35405a60b9fccac96794c7ca1b5a477d6b428b89ed919360a215e6b6a.json",
+      "evidence-6c6443bf6751293ea5bb7204af26550522de0b82684a4bbf1264314e6d22d377.json",
+      "evidence-8e1080cf4c2b92118f14ab08ff045f35b577ec41e3ac78ca5bce3b2a0192aa8c.json",
+      "evidence-9f7ca6720e20565ee8d233896c47782077a41c7af88e9400753613b9b84193fe.json",
+      "evidence-ab0400ee3bc71f41c7b9ea45584a01862575543e80bfbe73fa68bf05238343fb.json",
+      "facts.json",
+      "source/nj-doi-2025-01-23-bpea-ix.pdf"
+    ],
+    "manifest_ref": "artifact:manifest.json",
+    "summary": {
+      "escalation_reason": "missing_mandatory_field:operations.aum",
+      "field_count": 7,
+      "final_score": null
+    }
+  },
+  "performance": {
+    "benchmark_available": false,
+    "comparison": {
+      "audit": [],
+      "conflict_count": 0,
+      "conflict_percentage": null,
+      "document_row_count": 0,
+      "document_source": {
+        "document_id": "pkg_real_nj_bpea_ix:doc:0",
+        "file_name": "nj-doi-2025-01-23-bpea-ix.pdf"
+      },
+      "escalate": false,
+      "overlap_count": 0,
+      "reason": "workbook_unavailable",
+      "status": "unavailable",
+      "threshold_percent": 5.0,
+      "unmatched_document_periods": [],
+      "unsupported_rows": [],
+      "workbook_source": null
+    },
+    "comparison_available": false,
+    "comparisons": [
+      {
+        "audit": [],
+        "conflict_count": 0,
+        "conflict_percentage": null,
+        "document_row_count": 0,
+        "document_source": {
+          "document_id": "pkg_real_nj_bpea_ix:doc:0",
+          "file_name": "nj-doi-2025-01-23-bpea-ix.pdf"
+        },
+        "escalate": false,
+        "overlap_count": 0,
+        "reason": "workbook_unavailable",
+        "status": "unavailable",
+        "threshold_percent": 5.0,
+        "unmatched_document_periods": [],
+        "unsupported_rows": [],
+        "workbook_source": null
+      }
+    ],
+    "metrics": null,
+    "monthly": null,
+    "source": "submitted_workbook",
+    "status": "unavailable"
+  },
+  "provenance": {
+    "evidence": {
+      "benchmark.name": {
+        "confidence": 0.82,
+        "location": {
+          "bbox": null,
+          "image_index": null,
+          "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+          "source_page": 1,
+          "table_index": null
+        },
+        "method": "doc-lineage:text_layer",
+        "snippet": "benchmarked against Pan-Asian",
+        "snippet_metadata": {
+          "char_end": 1371,
+          "char_start": 1342,
+          "kind": "regex-match"
+        },
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 1
+      },
+      "confidence.document.auto_pass": {
+        "confidence": 1.0,
+        "location": null,
+        "method": "threshold-summary",
+        "snippet": null,
+        "snippet_metadata": null,
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 0
+      },
+      "confidence.document.escalation_reason": {
+        "confidence": 1.0,
+        "location": null,
+        "method": "threshold-summary",
+        "snippet": null,
+        "snippet_metadata": null,
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 0
+      },
+      "confidence.document.key_field_coverage_ratio": {
+        "confidence": 1.0,
+        "location": null,
+        "method": "threshold-summary",
+        "snippet": null,
+        "snippet_metadata": null,
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 0
+      },
+      "manager.name": {
+        "confidence": 0.82,
+        "location": {
+          "bbox": null,
+          "image_index": null,
+          "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+          "source_page": 1,
+          "table_index": null
+        },
+        "method": "doc-lineage:text_layer",
+        "snippet": "manager that can help produce strong returns for the private equity portfolio",
+        "snippet_metadata": {
+          "char_end": 1079,
+          "char_start": 1002,
+          "kind": "regex-match"
+        },
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 1
+      },
+      "strategy.name": {
+        "confidence": 0.82,
+        "location": {
+          "bbox": null,
+          "image_index": null,
+          "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+          "source_page": 1,
+          "table_index": null
+        },
+        "method": "doc-lineage:text_layer",
+        "snippet": "strategy enable them to find attractive opportunities regardless of economic cycles",
+        "snippet_metadata": {
+          "char_end": 1683,
+          "char_start": 1600,
+          "kind": "regex-match"
+        },
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 1
+      },
+      "terms.management_fee": {
+        "confidence": 0.82,
+        "location": {
+          "bbox": null,
+          "image_index": null,
+          "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+          "source_page": 4,
+          "table_index": null
+        },
+        "method": "doc-lineage:text_layer",
+        "snippet": "Management Fee: 1.70%",
+        "snippet_metadata": {
+          "char_end": 885,
+          "char_start": 864,
+          "kind": "regex-match"
+        },
+        "source_doc_id": "pkg_real_nj_bpea_ix:doc:0",
+        "source_page": 4
+      }
+    },
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "provider": "doc-lineage",
+    "python_version": "3.13.13",
+    "tool": "inv-man-ingest",
+    "tool_version": "0.1.0"
+  },
+  "reconciliation": {
+    "document_ids": [
+      "pkg_real_nj_bpea_ix:doc:0"
+    ],
+    "escalate": false,
+    "fields": [],
+    "reasons": [],
+    "status": "not_applicable"
+  },
+  "repo": "stranske/Inv-Man-Intake",
+  "run_id": "run_440d8ec60b75701eaf01942832fffd33",
+  "schema_version": "run-contract/v1",
+  "status": "partial",
+  "tool": "inv-man-ingest",
+  "trace_refs": [
+    "trace:trace_02bcc88ea7064d568de408ec00d95e5a"
+  ],
+  "warnings": [
+    {
+      "code": "threshold:missing_mandatory_field:operations.aum",
+      "message": "threshold:missing_mandatory_field:operations.aum",
+      "severity": "warning"
+    },
+    {
+      "code": "performance:unavailable",
+      "message": "performance:unavailable",
+      "severity": "warning"
+    },
+    {
+      "code": "scoring:unavailable",
+      "message": "scoring:unavailable",
+      "severity": "warning"
+    },
+    {
+      "code": "run:final_score:missing",
+      "message": "run:final_score:missing",
+      "severity": "warning"
+    }
+  ]
+}
