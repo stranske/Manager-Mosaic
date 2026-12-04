@@ -1062,12 +1062,12 @@ def test_evidence_entity_ref_mismatch_is_rejected(tmp_path: Path) -> None:
     source_bytes = b"entity-ref-mismatch-source"
     source_sha = hashlib.sha256(source_bytes).hexdigest()
     var_id = _make_var_id("entity_ref_mismatch")
-    
+
     run_dir = tmp_path / "entity_ref_mismatch"
     source_dir = run_dir / "source"
     source_dir.mkdir(parents=True)
     (source_dir / "doc.pdf").write_bytes(source_bytes)
-    
+
     payload = {
         "schema_version": "fact-set/v1",
         "producer": "stranske/Doc-Lineage",
@@ -1099,7 +1099,7 @@ def test_evidence_entity_ref_mismatch_is_rejected(tmp_path: Path) -> None:
     }
     (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
-    
+
     with pytest.raises(FactFileError, match="evidence.entity_ref.*differs from fact entity_ref"):
         import_runs([run_dir], out_dir)
     assert not out_dir.exists()
@@ -1110,12 +1110,12 @@ def test_evidence_entity_ref_matching_is_accepted(tmp_path: Path) -> None:
     source_bytes = b"entity-ref-matching-source"
     source_sha = hashlib.sha256(source_bytes).hexdigest()
     var_id = _make_var_id("entity_ref_matching")
-    
+
     run_dir = tmp_path / "entity_ref_matching"
     source_dir = run_dir / "source"
     source_dir.mkdir(parents=True)
     (source_dir / "doc.pdf").write_bytes(source_bytes)
-    
+
     payload = {
         "schema_version": "fact-set/v1",
         "producer": "stranske/Doc-Lineage",
@@ -1147,7 +1147,7 @@ def test_evidence_entity_ref_matching_is_accepted(tmp_path: Path) -> None:
     }
     (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
-    
+
     counts = import_runs([run_dir], out_dir)
     assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
 
@@ -1157,12 +1157,12 @@ def test_evidence_entity_ref_omitted_is_accepted(tmp_path: Path) -> None:
     source_bytes = b"entity-ref-omitted-source"
     source_sha = hashlib.sha256(source_bytes).hexdigest()
     var_id = _make_var_id("entity_ref_omitted")
-    
+
     run_dir = tmp_path / "entity_ref_omitted"
     source_dir = run_dir / "source"
     source_dir.mkdir(parents=True)
     (source_dir / "doc.pdf").write_bytes(source_bytes)
-    
+
     payload = {
         "schema_version": "fact-set/v1",
         "producer": "stranske/Doc-Lineage",
@@ -1193,7 +1193,7 @@ def test_evidence_entity_ref_omitted_is_accepted(tmp_path: Path) -> None:
     }
     (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
-    
+
     counts = import_runs([run_dir], out_dir)
     assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
 
@@ -1204,12 +1204,12 @@ def test_evidence_document_ref_sha256_mismatch_is_rejected(tmp_path: Path) -> No
     source_sha = hashlib.sha256(source_bytes).hexdigest()
     var_id = _make_var_id("document_ref_sha256_mismatch")
     wrong_sha = "a" * 64
-    
+
     run_dir = tmp_path / "document_ref_sha256_mismatch"
     source_dir = run_dir / "source"
     source_dir.mkdir(parents=True)
     (source_dir / "doc.pdf").write_bytes(source_bytes)
-    
+
     payload = {
         "schema_version": "fact-set/v1",
         "producer": "stranske/Doc-Lineage",
@@ -1247,8 +1247,10 @@ def test_evidence_document_ref_sha256_mismatch_is_rejected(tmp_path: Path) -> No
     }
     (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
-    
-    with pytest.raises(FactFileError, match="evidence.document_ref.sha256.*differs from evidence.source_id"):
+
+    with pytest.raises(
+        FactFileError, match="evidence.document_ref.sha256.*differs from evidence.source_id"
+    ):
         import_runs([run_dir], out_dir)
     assert not out_dir.exists()
 
@@ -1258,12 +1260,12 @@ def test_evidence_document_ref_sha256_matching_is_accepted(tmp_path: Path) -> No
     source_bytes = b"document-ref-sha256-matching-source"
     source_sha = hashlib.sha256(source_bytes).hexdigest()
     var_id = _make_var_id("document_ref_sha256_matching")
-    
+
     run_dir = tmp_path / "document_ref_sha256_matching"
     source_dir = run_dir / "source"
     source_dir.mkdir(parents=True)
     (source_dir / "doc.pdf").write_bytes(source_bytes)
-    
+
     payload = {
         "schema_version": "fact-set/v1",
         "producer": "stranske/Doc-Lineage",
@@ -1301,7 +1303,7 @@ def test_evidence_document_ref_sha256_matching_is_accepted(tmp_path: Path) -> No
     }
     (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
-    
+
     counts = import_runs([run_dir], out_dir)
     assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
 
@@ -1311,12 +1313,12 @@ def test_evidence_document_ref_omitted_is_accepted(tmp_path: Path) -> None:
     source_bytes = b"document-ref-omitted-source"
     source_sha = hashlib.sha256(source_bytes).hexdigest()
     var_id = _make_var_id("document_ref_omitted")
-    
+
     run_dir = tmp_path / "document_ref_omitted"
     source_dir = run_dir / "source"
     source_dir.mkdir(parents=True)
     (source_dir / "doc.pdf").write_bytes(source_bytes)
-    
+
     payload = {
         "schema_version": "fact-set/v1",
         "producer": "stranske/Doc-Lineage",
@@ -1347,6 +1349,6 @@ def test_evidence_document_ref_omitted_is_accepted(tmp_path: Path) -> None:
     }
     (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     out_dir = tmp_path / "out"
-    
+
     counts = import_runs([run_dir], out_dir)
     assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
