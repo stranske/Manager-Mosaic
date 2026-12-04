@@ -87,11 +87,19 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
     assert [
         (stmt["producer"], stmt["as_of"], stmt["values"]) for stmt in statements
     ] == REAL_DOCUMENT_EXPECTED_STATEMENTS
+    fact_by_id = {rec["fact_id"]: rec for rec in fact_records}
+    for statement in statements:
+        for fact_id in statement["fact_ids"]:
+            assert fact_by_id[fact_id]["primary_evidence_id"]
     store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
     (entry,) = store["entries"]
     assert entry["thesis"].startswith("Sources differ in cross-date comparisons.")
     assert "stranske/Doc-Lineage (2025-02-26)" in entry["thesis"]
     assert "stranske/Inv-Man-Intake (2025-01-23)" in entry["thesis"]
+    mention_evidence_ids = {mention["src"]["evidence_id"] for mention in entry["mentions"]}
+    assert mention_evidence_ids == {
+        rec["primary_evidence_id"] for rec in fact_records if rec["status"] == "asserted"
+    }
     assert [
         (mention["q"], mention["src"]["source_id"], mention["src"]["locator"]["page"])
         for mention in entry["mentions"]
