@@ -51,7 +51,7 @@ manager_mosaic = ["schemas/*.json", "fact_key_registry.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-v --cov=src --cov-report=term-missing --cov-report=xml"
+addopts = "-v"
 pythonpath = ["src"]
 
 [tool.coverage.run]
