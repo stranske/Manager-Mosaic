@@ -179,6 +179,25 @@ def test_single_producer_reference_run_is_uncorroborated(tmp_path: Path) -> None
     assert mention["q"] == fact["as_of"]
     assert mention["value"] == fact["value"]
     assert mention["src"] == fact["evidence"]
+    assert mention["text"] == "1.25% a year, stated by stranske/Inv-Man-Intake"
+
+    source_id = fact["evidence"]["source_id"]
+    assert store["periods"] == [
+        {"id": fact["as_of"], "sort": 1, "label": fact["as_of"], "kind": "as_of"},
+    ]
+    (document,) = store["documents"]
+    assert document == {
+        "stable_id": source_id,
+        "name": "summit_arc_investment_update.pdf",
+    }
+    doc_paths = json.loads((out_dir / "document-paths.json").read_text(encoding="utf-8"))
+    assert doc_paths == {source_id: f"source/{source_id}.pdf"}
+    copied_source = out_dir / doc_paths[source_id]
+    assert hashlib.sha256(copied_source.read_bytes()).hexdigest() == source_id
+    assert (
+        copied_source.read_bytes()
+        == (run_dir / "source" / "summit_arc_investment_update.pdf").read_bytes()
+    )
 
 
 def test_multiple_documents_from_one_producer_are_uncorroborated(tmp_path: Path) -> None:
