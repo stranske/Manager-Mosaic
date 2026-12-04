@@ -49,6 +49,12 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
     doc_ids = {rec["document_id"] for rec in fact_records}
     assert doc_ids == {doc_lineage_doc_id, inv_man_doc_id}
 
+    for rec in fact_records:
+        if rec["producer"] == "stranske/Doc-Lineage":
+            assert rec["document_id"] == doc_lineage_doc_id
+        elif rec["producer"] == "stranske/Inv-Man-Intake":
+            assert rec["document_id"] == inv_man_doc_id
+
     assert len(discrepancy_records) == 1
     statements = discrepancy_records[0]["statements"]
     assert [(stmt["producer"], stmt["as_of"], stmt["values"]) for stmt in statements] == [
@@ -90,6 +96,13 @@ def test_committed_fact_files_match_their_pins() -> None:
     pins_payload = json.loads(PINS_PATH.read_text(encoding="utf-8"))
     pins = pins_payload["pins"]
     assert pins
+    expected_pin_names = {
+        "doc-lineage",
+        "inv-man-intake",
+        "doc-lineage-real-documents",
+        "inv-man-intake-real-documents",
+    }
+    assert {entry["name"] for entry in pins} == expected_pin_names
 
     for entry in pins:
         facts_path = UPSTREAM_DIR / entry["name"] / "facts.json"
