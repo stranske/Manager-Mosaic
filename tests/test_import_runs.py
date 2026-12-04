@@ -296,13 +296,17 @@ def test_older_statement_from_same_producer_is_superseded(tmp_path: Path) -> Non
     assert old_facts[0]["evidence"]["source_id"] not in render_store_text
 
 
-def test_equal_latest_statements_give_no_discrepancy(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "shared_document", [False, True], ids=["separate-documents", "shared-document"]
+)
+def test_equal_latest_statements_give_no_discrepancy(tmp_path: Path, shared_document: bool) -> None:
+    source_a = b"%PDF-1.4 equal fee doc A\n"
     run_a, _, _ = _build_run_folder(
         tmp_path,
         name="run_a",
         producer="stranske/Doc-Lineage",
         source_filename="a.pdf",
-        source_bytes=b"%PDF-1.4 equal fee doc A\n",
+        source_bytes=source_a,
         fact_specs=[
             {
                 "value": 0.0125,
@@ -317,7 +321,7 @@ def test_equal_latest_statements_give_no_discrepancy(tmp_path: Path) -> None:
         name="run_b",
         producer="stranske/Inv-Man-Intake",
         source_filename="b.pdf",
-        source_bytes=b"%PDF-1.4 equal fee doc B\n",
+        source_bytes=source_a if shared_document else b"%PDF-1.4 equal fee doc B\n",
         fact_specs=[
             {
                 "value": 0.0125,
@@ -336,7 +340,13 @@ def test_equal_latest_statements_give_no_discrepancy(tmp_path: Path) -> None:
     assert [rec for rec in records if rec["record_type"] == "discrepancy"] == []
 
     render_store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
-    assert render_store["entries"][0]["thesis"].startswith("Sources agree.")
+    assert len(render_store["documents"]) == (1 if shared_document else 2)
+    (entry,) = render_store["entries"]
+    assert entry["thesis"] == (
+        "Sources agree. "
+        "stranske/Doc-Lineage (2024-06-30): 1.25% a year. "
+        "stranske/Inv-Man-Intake (2026-03-04): 1.25% a year."
+    )
 
 
 @pytest.mark.parametrize(
