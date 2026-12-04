@@ -177,8 +177,13 @@ def test_single_producer_reference_run_is_uncorroborated(tmp_path: Path) -> None
     )
     (mention,) = entry["mentions"]
     assert mention["q"] == fact["as_of"]
+    assert mention["entry_id"] == fact["ontology_key"]
     assert mention["value"] == fact["value"]
+    assert mention["unit"] == fact["unit"]
+    assert mention["producer"] == payload["producer"]
     assert mention["src"] == fact["evidence"]
+    assert mention["src"]["excerpt"] == fact["evidence"]["excerpt"]
+    assert mention["src"]["locator"] == fact["evidence"]["locator"]
     assert mention["text"] == "1.25% a year, stated by stranske/Inv-Man-Intake"
 
     source_id = fact["evidence"]["source_id"]
