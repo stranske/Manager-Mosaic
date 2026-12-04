@@ -213,3 +213,65 @@ def test_document_identity_rejects_noncanonical_date() -> None:
     payload = _identity_payload()
     payload["document_ref"]["doc_key"] = "manager:demo/manager_letter/20240229"
     assert any("ISO calendar date" in v for v in validate_evidence_object(payload))
+
+
+def test_evidence_entity_ref_remains_optional_in_public_validator() -> None:
+    """The public validate_evidence_object preserves backward compatibility: entity_ref is optional."""
+    payload = {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev-1",
+        "fact_ref": "strategy.asset_class",
+        "source_id": "doc-1",
+        "method": "parser",
+        "excerpt": "Quoted source text supporting the fact.",
+    }
+    assert validate_evidence_object(payload) == []
+
+
+def test_evidence_document_ref_remains_optional_in_public_validator() -> None:
+    """The public validate_evidence_object preserves backward compatibility: document_ref is optional."""
+    payload = {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev-1",
+        "fact_ref": "strategy.asset_class",
+        "source_id": "doc-1",
+        "method": "parser",
+        "excerpt": "Quoted source text supporting the fact.",
+    }
+    assert validate_evidence_object(payload) == []
+
+
+def test_evidence_with_entity_ref_but_no_document_ref_is_valid() -> None:
+    """Evidence with entity_ref but without document_ref is valid."""
+    payload = {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev-1",
+        "fact_ref": "strategy.asset_class",
+        "source_id": "doc-1",
+        "method": "parser",
+        "excerpt": "Quoted source text supporting the fact.",
+        "entity_ref": "fund:summit_arc",
+    }
+    assert validate_evidence_object(payload) == []
+
+
+def test_evidence_with_both_entity_ref_and_document_ref_is_valid() -> None:
+    """Evidence with both entity_ref and a valid document_ref is valid."""
+    payload = {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev-1",
+        "fact_ref": "strategy.asset_class",
+        "source_id": "doc-1",
+        "method": "parser",
+        "excerpt": "Quoted source text supporting the fact.",
+        "entity_ref": "fund:summit_arc",
+        "document_ref": {
+            "sha256": "a" * 64,
+            "doc_key": "fund:summit_arc/legal_document/2024-06-30",
+            "doc_type": "legal_document",
+            "text_basis": "native",
+            "page": 0,
+        },
+        "locator": {"page": 0},
+    }
+    assert validate_evidence_object(payload) == []

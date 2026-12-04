@@ -291,6 +291,16 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
                 _format_fact_error(facts_path, variable_id, "evidence must be a JSON object")
             )
 
+        evidence_entity_ref = evidence.get("entity_ref")
+        if evidence_entity_ref is not None and evidence_entity_ref != entity_ref:
+            raise FactFileError(
+                _format_fact_error(
+                    facts_path,
+                    variable_id,
+                    f"evidence.entity_ref {evidence_entity_ref!r} differs from fact entity_ref {entity_ref!r}",
+                )
+            )
+
         source_id = evidence.get("source_id")
         document_id = raw_fact["document_id"]
         expected_doc_id = f"document:{source_id}"
@@ -311,6 +321,18 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
                     f"evidence.source_id {source_id!r} matches no file under {run_path / 'source'}",
                 )
             )
+
+        evidence_document_ref = evidence.get("document_ref")
+        if isinstance(evidence_document_ref, dict):
+            evidence_sha256 = evidence_document_ref.get("sha256")
+            if evidence_sha256 is not None and evidence_sha256 != source_id:
+                raise FactFileError(
+                    _format_fact_error(
+                        facts_path,
+                        variable_id,
+                        f"evidence.document_ref.sha256 {evidence_sha256!r} differs from evidence.source_id {source_id!r}",
+                    )
+                )
 
         if "step" in raw_fact and raw_fact["step"] is not None:
             step = raw_fact["step"]

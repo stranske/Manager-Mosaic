@@ -1055,3 +1055,298 @@ def test_within_tolerance_values_emit_no_discrepancy(tmp_path: Path) -> None:
 
     counts = import_runs([run_a, run_b], out_dir)
     assert counts["discrepancies"] == 0
+
+
+def test_evidence_entity_ref_mismatch_is_rejected(tmp_path: Path) -> None:
+    """Evidence with explicit entity_ref that differs from fact entity_ref is rejected."""
+    source_bytes = b"entity-ref-mismatch-source"
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    var_id = _make_var_id("entity_ref_mismatch")
+    
+    run_dir = tmp_path / "entity_ref_mismatch"
+    source_dir = run_dir / "source"
+    source_dir.mkdir(parents=True)
+    (source_dir / "doc.pdf").write_bytes(source_bytes)
+    
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Doc-Lineage",
+        "dictionary_version": "1",
+        "facts": [
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": var_id,
+                "ontology_key": "fees.management_fee_rate",
+                "entity_ref": FUND_REF,
+                "document_id": f"document:{source_sha}",
+                "status": "asserted",
+                "value": 0.0125,
+                "unit": "ratio_per_year",
+                "as_of": "2024-06-30",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:entity_ref_mismatch",
+                    "fact_ref": var_id,
+                    "source_id": source_sha,
+                    "method": "text",
+                    "excerpt": "Management fee text",
+                    "locator": {"page": 0},
+                    "entity_ref": "fund:different_fund",
+                },
+                "provenance": {"document": {}, "mirror": {}},
+            }
+        ],
+    }
+    (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    
+    with pytest.raises(FactFileError, match="evidence.entity_ref.*differs from fact entity_ref"):
+        import_runs([run_dir], out_dir)
+    assert not out_dir.exists()
+
+
+def test_evidence_entity_ref_matching_is_accepted(tmp_path: Path) -> None:
+    """Evidence with explicit entity_ref matching the fact entity_ref is accepted."""
+    source_bytes = b"entity-ref-matching-source"
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    var_id = _make_var_id("entity_ref_matching")
+    
+    run_dir = tmp_path / "entity_ref_matching"
+    source_dir = run_dir / "source"
+    source_dir.mkdir(parents=True)
+    (source_dir / "doc.pdf").write_bytes(source_bytes)
+    
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Doc-Lineage",
+        "dictionary_version": "1",
+        "facts": [
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": var_id,
+                "ontology_key": "fees.management_fee_rate",
+                "entity_ref": FUND_REF,
+                "document_id": f"document:{source_sha}",
+                "status": "asserted",
+                "value": 0.0125,
+                "unit": "ratio_per_year",
+                "as_of": "2024-06-30",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:entity_ref_matching",
+                    "fact_ref": var_id,
+                    "source_id": source_sha,
+                    "method": "text",
+                    "excerpt": "Management fee text",
+                    "locator": {"page": 0},
+                    "entity_ref": FUND_REF,
+                },
+                "provenance": {"document": {}, "mirror": {}},
+            }
+        ],
+    }
+    (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    
+    counts = import_runs([run_dir], out_dir)
+    assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
+
+
+def test_evidence_entity_ref_omitted_is_accepted(tmp_path: Path) -> None:
+    """Evidence without entity_ref is accepted (backward compatibility)."""
+    source_bytes = b"entity-ref-omitted-source"
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    var_id = _make_var_id("entity_ref_omitted")
+    
+    run_dir = tmp_path / "entity_ref_omitted"
+    source_dir = run_dir / "source"
+    source_dir.mkdir(parents=True)
+    (source_dir / "doc.pdf").write_bytes(source_bytes)
+    
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Doc-Lineage",
+        "dictionary_version": "1",
+        "facts": [
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": var_id,
+                "ontology_key": "fees.management_fee_rate",
+                "entity_ref": FUND_REF,
+                "document_id": f"document:{source_sha}",
+                "status": "asserted",
+                "value": 0.0125,
+                "unit": "ratio_per_year",
+                "as_of": "2024-06-30",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:entity_ref_omitted",
+                    "fact_ref": var_id,
+                    "source_id": source_sha,
+                    "method": "text",
+                    "excerpt": "Management fee text",
+                    "locator": {"page": 0},
+                },
+                "provenance": {"document": {}, "mirror": {}},
+            }
+        ],
+    }
+    (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    
+    counts = import_runs([run_dir], out_dir)
+    assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
+
+
+def test_evidence_document_ref_sha256_mismatch_is_rejected(tmp_path: Path) -> None:
+    """Evidence with document_ref.sha256 differing from source_id is rejected."""
+    source_bytes = b"document-ref-sha256-mismatch-source"
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    var_id = _make_var_id("document_ref_sha256_mismatch")
+    wrong_sha = "a" * 64
+    
+    run_dir = tmp_path / "document_ref_sha256_mismatch"
+    source_dir = run_dir / "source"
+    source_dir.mkdir(parents=True)
+    (source_dir / "doc.pdf").write_bytes(source_bytes)
+    
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Doc-Lineage",
+        "dictionary_version": "1",
+        "facts": [
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": var_id,
+                "ontology_key": "fees.management_fee_rate",
+                "entity_ref": FUND_REF,
+                "document_id": f"document:{source_sha}",
+                "status": "asserted",
+                "value": 0.0125,
+                "unit": "ratio_per_year",
+                "as_of": "2024-06-30",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:document_ref_sha256_mismatch",
+                    "fact_ref": var_id,
+                    "source_id": source_sha,
+                    "method": "text",
+                    "excerpt": "Management fee text",
+                    "locator": {"page": 0},
+                    "document_ref": {
+                        "sha256": wrong_sha,
+                        "doc_key": f"{FUND_REF}/legal_document/2024-06-30",
+                        "doc_type": "legal_document",
+                        "text_basis": "native",
+                        "page": 0,
+                    },
+                },
+                "provenance": {"document": {}, "mirror": {}},
+            }
+        ],
+    }
+    (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    
+    with pytest.raises(FactFileError, match="evidence.document_ref.sha256.*differs from evidence.source_id"):
+        import_runs([run_dir], out_dir)
+    assert not out_dir.exists()
+
+
+def test_evidence_document_ref_sha256_matching_is_accepted(tmp_path: Path) -> None:
+    """Evidence with document_ref.sha256 matching source_id is accepted."""
+    source_bytes = b"document-ref-sha256-matching-source"
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    var_id = _make_var_id("document_ref_sha256_matching")
+    
+    run_dir = tmp_path / "document_ref_sha256_matching"
+    source_dir = run_dir / "source"
+    source_dir.mkdir(parents=True)
+    (source_dir / "doc.pdf").write_bytes(source_bytes)
+    
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Doc-Lineage",
+        "dictionary_version": "1",
+        "facts": [
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": var_id,
+                "ontology_key": "fees.management_fee_rate",
+                "entity_ref": FUND_REF,
+                "document_id": f"document:{source_sha}",
+                "status": "asserted",
+                "value": 0.0125,
+                "unit": "ratio_per_year",
+                "as_of": "2024-06-30",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:document_ref_sha256_matching",
+                    "fact_ref": var_id,
+                    "source_id": source_sha,
+                    "method": "text",
+                    "excerpt": "Management fee text",
+                    "locator": {"page": 0},
+                    "document_ref": {
+                        "sha256": source_sha,
+                        "doc_key": f"{FUND_REF}/legal_document/2024-06-30",
+                        "doc_type": "legal_document",
+                        "text_basis": "native",
+                        "page": 0,
+                    },
+                },
+                "provenance": {"document": {}, "mirror": {}},
+            }
+        ],
+    }
+    (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    
+    counts = import_runs([run_dir], out_dir)
+    assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
+
+
+def test_evidence_document_ref_omitted_is_accepted(tmp_path: Path) -> None:
+    """Evidence without document_ref is accepted (backward compatibility)."""
+    source_bytes = b"document-ref-omitted-source"
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    var_id = _make_var_id("document_ref_omitted")
+    
+    run_dir = tmp_path / "document_ref_omitted"
+    source_dir = run_dir / "source"
+    source_dir.mkdir(parents=True)
+    (source_dir / "doc.pdf").write_bytes(source_bytes)
+    
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Doc-Lineage",
+        "dictionary_version": "1",
+        "facts": [
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": var_id,
+                "ontology_key": "fees.management_fee_rate",
+                "entity_ref": FUND_REF,
+                "document_id": f"document:{source_sha}",
+                "status": "asserted",
+                "value": 0.0125,
+                "unit": "ratio_per_year",
+                "as_of": "2024-06-30",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:document_ref_omitted",
+                    "fact_ref": var_id,
+                    "source_id": source_sha,
+                    "method": "text",
+                    "excerpt": "Management fee text",
+                    "locator": {"page": 0},
+                },
+                "provenance": {"document": {}, "mirror": {}},
+            }
+        ],
+    }
+    (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    
+    counts = import_runs([run_dir], out_dir)
+    assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
