@@ -56,10 +56,26 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
             assert rec["document_id"] == inv_man_doc_id
 
     assert len(discrepancy_records) == 1
-    statements = discrepancy_records[0]["statements"]
+    discrepancy = discrepancy_records[0]
+    assert discrepancy["comparison_bases"] == ["cross_date"]
+    assert discrepancy["fact_ids"] == sorted(rec["fact_id"] for rec in fact_records)
+    statements = discrepancy["statements"]
     assert [(stmt["producer"], stmt["as_of"], stmt["values"]) for stmt in statements] == [
         ("stranske/Doc-Lineage", "2025-02-26", [0.0155, 0.0135]),
         ("stranske/Inv-Man-Intake", "2025-01-23", [0.017]),
+    ]
+    store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    (entry,) = store["entries"]
+    assert entry["thesis"].startswith("Sources differ in cross-date comparisons.")
+    assert "stranske/Doc-Lineage (2025-02-26)" in entry["thesis"]
+    assert "stranske/Inv-Man-Intake (2025-01-23)" in entry["thesis"]
+    assert [
+        (mention["q"], mention["src"]["source_id"], mention["src"]["locator"]["page"])
+        for mention in entry["mentions"]
+    ] == [
+        ("2025-02-26", doc_lineage_doc_id.removeprefix("document:"), 2),
+        ("2025-02-26", doc_lineage_doc_id.removeprefix("document:"), 2),
+        ("2025-01-23", inv_man_doc_id.removeprefix("document:"), 3),
     ]
 
 

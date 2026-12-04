@@ -258,6 +258,7 @@ def test_two_producers_give_one_group_and_one_discrepancy(tmp_path: Path) -> Non
     assert discrepancy["discrepancy_kind"] == "numeric_delta"
     assert discrepancy["severity"] == "normal"
     assert discrepancy["status"] == "open"
+    assert discrepancy["comparison_bases"] == ["cross_date"]
     assert len(discrepancy["fact_ids"]) == 3
     assert discrepancy["fact_ids"] == sorted(rec["fact_id"] for rec in fact_records)
     assert [stmt["producer"] for stmt in discrepancy["statements"]] == [
@@ -268,6 +269,19 @@ def test_two_producers_give_one_group_and_one_discrepancy(tmp_path: Path) -> Non
         [0.0175, 0.0125],
         [0.0125],
     ]
+    facts_by_id = {rec["fact_id"]: rec for rec in fact_records}
+    store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    mentions = {
+        mention["src"]["evidence_id"]: mention for mention in store["entries"][0]["mentions"]
+    }
+    for stmt in discrepancy["statements"]:
+        for fact_id in stmt["fact_ids"]:
+            fact = facts_by_id[fact_id]
+            mention = mentions[fact["primary_evidence_id"]]
+            assert fact["producer"] == mention["producer"] == stmt["producer"]
+            assert mention["q"] == stmt["as_of"]
+            assert fact["period"] == f"as_of:{stmt['as_of']}"
+            assert fact["document_id"] == f"document:{mention['src']['source_id']}"
 
     schema = json.loads(MOSAIC_CORE_SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
@@ -516,7 +530,7 @@ def test_refusals_name_the_fact(
                 {
                     "variable_id": bad_var_id,
                     "entity_ref": "fund:other_fund",
-                    "value": 0.0125,
+                    "value": 0.02,
                     "as_of": "2025-06-30",
                 }
             ],
@@ -531,6 +545,8 @@ def test_refusals_name_the_fact(
 
     error_text = str(exc_info.value)
     assert "facts.json" in error_text
+    if case_name == "two_entity_refs":
+        assert "multiple entity_ref values across run folders" in error_text
     if expect_var_id:
         assert bad_var_id in error_text
     assert not out_dir.exists()
@@ -658,7 +674,7 @@ def test_render_store_layout(tmp_path: Path) -> None:
     assert entry["first"] == "2024-06-30"
     assert entry["last"] == "2026-03-04"
     assert entry["thesis"] == (
-        "Sources differ. "
+        "Sources differ in cross-date comparisons. "
         "stranske/Doc-Lineage (2024-06-30): 1.75% a year, then 1.25% a year. "
         "stranske/Inv-Man-Intake (2026-03-04): 1.25% a year."
     )
@@ -1091,7 +1107,12 @@ def test_source_bytes_change_at_copy_time_raises_fact_file_error(tmp_path: Path)
     assert not (out_dir / "mosaic-records.jsonl").exists()
 
 
-def test_equal_length_value_lists_emit_one_discrepancy(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("as_of_b", "basis"),
+    [("2024-06-30", "same_date"), ("2026-03-04", "cross_date")],
+    ids=["same-date", "cross-date"],
+)
+def test_unequal_values_emit_one_discrepancy(tmp_path: Path, as_of_b: str, basis: str) -> None:
     run_a, _, _ = _build_run_folder(
         tmp_path,
         name="len_a",
@@ -1106,17 +1127,84 @@ def test_equal_length_value_lists_emit_one_discrepancy(tmp_path: Path) -> None:
         producer="stranske/Inv-Man-Intake",
         source_filename="b.pdf",
         source_bytes=b"equal-len-b",
-        fact_specs=[{"value": 0.0125, "as_of": "2026-03-04"}],
+        fact_specs=[{"value": 0.0125, "as_of": as_of_b}],
     )
     out_dir = tmp_path / "out"
 
     counts = import_runs([run_a, run_b], out_dir)
     assert counts["discrepancies"] == 1
     records = _load_jsonl(out_dir / "mosaic-records.jsonl")
-    statements = [rec for rec in records if rec["record_type"] == "discrepancy"][0]["statements"]
-    assert [stmt["values"] for stmt in statements] == [[0.0175], [0.0125]]
+    (discrepancy,) = [rec for rec in records if rec["record_type"] == "discrepancy"]
+    assert discrepancy["comparison_bases"] == [basis]
+    assert [(stmt["as_of"], stmt["values"]) for stmt in discrepancy["statements"]] == [
+        ("2024-06-30", [0.0175]),
+        (as_of_b, [0.0125]),
+    ]
     store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
-    assert store["entries"][0]["thesis"].startswith("Sources differ.")
+    assert store["entries"][0]["thesis"] == (
+        f"Sources differ in {basis.replace('_', '-')} comparisons. "
+        "stranske/Doc-Lineage (2024-06-30): 0.0175 ratio_per_year. "
+        f"stranske/Inv-Man-Intake ({as_of_b}): 0.0125 ratio_per_year."
+    )
+
+
+@pytest.mark.parametrize(
+    ("same_date_value", "bases"),
+    [(0.01, ["cross_date"]), (0.015, ["cross_date", "same_date"])],
+    ids=["same-date-agreement", "both-bases-differ"],
+)
+def test_basis_describes_only_differing_pairs(
+    tmp_path: Path, same_date_value: float, bases: list[str]
+) -> None:
+    run_dirs = [
+        _build_run_folder(
+            tmp_path,
+            name=producer,
+            producer=producer,
+            source_filename=f"{producer}.pdf",
+            source_bytes=producer.encode(),
+            fact_specs=[{"value": value, "as_of": as_of}],
+        )[0]
+        for producer, value, as_of in [
+            ("a", 0.01, "2024-06-30"),
+            ("b", same_date_value, "2024-06-30"),
+            ("c", 0.02, "2026-03-04"),
+        ]
+    ]
+    out_dir = tmp_path / "out"
+
+    assert import_runs(run_dirs, out_dir)["discrepancies"] == 1
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    (discrepancy,) = [rec for rec in records if rec["record_type"] == "discrepancy"]
+    assert discrepancy["comparison_bases"] == bases
+
+
+def test_different_fee_keys_give_no_discrepancy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other_key = "fees.performance_fee_rate"
+    monkeypatch.setitem(TERMS, other_key, {"unit": "ratio_per_year", "label": "Performance fee"})
+    run_a, _, _ = _build_run_folder(
+        tmp_path,
+        name="management",
+        producer="stranske/Doc-Lineage",
+        source_filename="a.pdf",
+        source_bytes=b"management fee",
+        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30"}],
+    )
+    run_b, _, _ = _build_run_folder(
+        tmp_path,
+        name="performance",
+        producer="stranske/Inv-Man-Intake",
+        source_filename="b.pdf",
+        source_bytes=b"performance fee",
+        fact_specs=[{"value": 0.02, "as_of": "2026-03-04", "ontology_key": other_key}],
+    )
+    out_dir = tmp_path / "out"
+
+    assert import_runs([run_a, run_b], out_dir) == {"groups": 2, "facts": 2, "discrepancies": 0}
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    assert all(rec["record_type"] == "fact" for rec in records)
 
 
 def test_within_tolerance_values_emit_no_discrepancy(tmp_path: Path) -> None:

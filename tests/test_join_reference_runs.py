@@ -42,11 +42,18 @@ def test_reference_runs_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
     assert all(rec["entity_ref"] == "fund:summit_arc_special_situations" for rec in fact_records)
 
     assert len(discrepancy_records) == 1
-    statements = discrepancy_records[0]["statements"]
+    discrepancy = discrepancy_records[0]
+    assert discrepancy["comparison_bases"] == ["cross_date"]
+    statements = discrepancy["statements"]
     assert [(stmt["producer"], stmt["as_of"], stmt["values"]) for stmt in statements] == [
         ("stranske/Doc-Lineage", "2024-06-30", [0.0175, 0.0125]),
         ("stranske/Inv-Man-Intake", "2026-03-04", [0.0125]),
     ]
+    store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    (entry,) = store["entries"]
+    assert entry["thesis"].startswith("Sources differ in cross-date comparisons.")
+    assert "stranske/Doc-Lineage (2024-06-30)" in entry["thesis"]
+    assert "stranske/Inv-Man-Intake (2026-03-04)" in entry["thesis"]
 
 
 def test_altered_unit_is_refused(

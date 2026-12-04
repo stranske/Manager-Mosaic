@@ -492,12 +492,13 @@ def _format_mention_text(fact: dict[str, Any]) -> str:
 
 def _format_thesis(
     latest_by_producer: dict[str, dict[str, Any]],
-    has_discrepancy: bool,
+    comparison_bases: Sequence[str],
 ) -> str:
     if len(latest_by_producer) == 1:
         lead = "Single producer (uncorroborated)."
-    elif has_discrepancy:
-        lead = "Sources differ."
+    elif comparison_bases:
+        basis_label = " and ".join(basis.replace("_", "-") for basis in comparison_bases)
+        lead = f"Sources differ in {basis_label} comparisons."
     else:
         lead = "Sources agree."
     clauses = [lead]
@@ -570,19 +571,22 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
     fact_records.sort(key=lambda rec: rec["fact_id"])
 
     discrepancy_records: list[dict[str, Any]] = []
-    group_has_discrepancy: dict[tuple[str, str], bool] = {}
+    group_comparison_bases: dict[tuple[str, str], list[str]] = {}
 
     for group_key in sorted(grouped_latest):
         entity_ref, ontology_key = group_key
         producer_map = grouped_latest[group_key]
         producers = sorted(producer_map)
-        has_discrepancy = any(
-            _statements_differ(producer_map[left], producer_map[right])
-            for left, right in combinations(producers, 2)
+        comparison_bases = sorted(
+            {
+                "same_date" if left["as_of"] == right["as_of"] else "cross_date"
+                for left, right in combinations(producer_map.values(), 2)
+                if _statements_differ(left, right)
+            }
         )
-        group_has_discrepancy[group_key] = has_discrepancy
+        group_comparison_bases[group_key] = comparison_bases
 
-        if has_discrepancy:
+        if comparison_bases:
             statement_entries: list[dict[str, Any]] = []
             group_fact_ids: list[str] = []
             for producer in producers:
@@ -613,6 +617,7 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
                     "discrepancy_kind": "numeric_delta",
                     "severity": "normal",
                     "status": "open",
+                    "comparison_bases": comparison_bases,
                     "statements": statement_entries,
                 }
             )
@@ -666,7 +671,7 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
                 "name": TERMS[ontology_key]["label"],
                 "first": group_dates[0],
                 "last": group_dates[-1],
-                "thesis": _format_thesis(producer_map, group_has_discrepancy[group_key]),
+                "thesis": _format_thesis(producer_map, group_comparison_bases[group_key]),
                 "mentions": mentions,
             }
         )
