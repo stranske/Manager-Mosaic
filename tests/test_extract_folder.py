@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -250,6 +251,61 @@ def test_malformed_cached_result_is_rerun(tmp_path: Path, monkeypatch: pytest.Mo
     assert scheduled
     assert counts["documents"] == 1
     assert counts["errors"] == 0
+
+
+def test_worker_crash_increments_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo.pdf")
+    out_dir = tmp_path / "out"
+
+    def crash_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del command, timeout_seconds
+        return 1, "worker stderr line", "worker stderr line"
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", crash_worker)
+    counts = extract_folder(manager_dir, out_dir)
+    assert counts["errors"] == 1
+    doc_dir = out_dir / "documents" / RI_SHA
+    result = json.loads((doc_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["status"] == "worker_crash"
+    assert result["message"] == "worker stderr line"
+    records = json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    assert records[0]["status"] == "worker_crash"
+
+
+def test_worker_timeout_increments_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo.pdf")
+    out_dir = tmp_path / "out"
+
+    def timeout_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del command, timeout_seconds
+        raise subprocess.TimeoutExpired(cmd=["worker"], timeout=1)
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", timeout_worker)
+    counts = extract_folder(manager_dir, out_dir, timeout_seconds=1)
+    assert counts["errors"] == 1
+    doc_dir = out_dir / "documents" / RI_SHA
+    result = json.loads((doc_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["status"] == "timeout"
+    records = json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    assert records[0]["status"] == "timeout"
 
 
 def test_stale_entity_ref_invalidates_cache(
