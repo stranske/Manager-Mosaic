@@ -60,11 +60,11 @@ def _fee_fact_count(facts_path: Path, entity_ref: str) -> tuple[int, str | None]
     for fact in facts:
         if not isinstance(fact, dict):
             continue
+        if fact.get("entity_ref") != entity_ref:
+            mismatch = True
         if fact.get("ontology_key") != _MANAGEMENT_FEE_KEY:
             continue
         count += 1
-        if fact.get("entity_ref") != entity_ref:
-            mismatch = True
     if mismatch:
         return count, "entity_ref_mismatch"
     return count, "ok"
