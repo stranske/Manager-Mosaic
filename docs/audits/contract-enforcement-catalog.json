@@ -1149,6 +1149,38 @@
       "probe_name": "test_missing_folder_exits_2_with_empty_stdout"
     },
     {
+      "source": "src/manager_mosaic/run.py:run_manager",
+      "classification": "already-correct",
+      "rule": "Runs extract_folder, then per fund with fee facts the importer and renderer in subprocesses; writes per-fund and run summaries and records per-fund stage errors.",
+      "issues": [
+        215
+      ],
+      "probe": "tests/test_mosaic_run.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Manager folder run (#215): chains extract_folder, mosaic-import and the renderer per fund; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_importer_failure_for_one_fund_does_not_stop_the_next"
+    },
+    {
+      "source": "src/manager_mosaic/run.py:main",
+      "classification": "already-correct",
+      "rule": "CLI entry point for mosaic-run; one JSON summary line on stdout; exit 0, 1 on any fund error, 2 when no PDFs were found.",
+      "issues": [
+        215
+      ],
+      "probe": "tests/test_mosaic_run.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Manager folder run (#215): chains extract_folder, mosaic-import and the renderer per fund; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_empty_folder_exits_2"
+    },
+    {
       "source": "src/manager_mosaic/importer.py:FactFileError",
       "classification": "already-correct",
       "rule": "Run-folder fact-set/v1 validation refusal error naming the input file and variable_id.",
