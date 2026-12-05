@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from manager_mosaic.documents import resolve_as_of
+from manager_mosaic import extract_folder as extract_folder_module
+from manager_mosaic.documents import WORKER_VERSION, find_pdfs, resolve_as_of
 from manager_mosaic.extract_folder import extract_folder, main
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -45,9 +46,7 @@ startxref
 def _fee_values(facts_path: Path) -> list[float]:
     payload = json.loads(facts_path.read_text(encoding="utf-8"))
     facts = [
-        fact
-        for fact in payload["facts"]
-        if fact.get("ontology_key") == "fees.management_fee_rate"
+        fact for fact in payload["facts"] if fact.get("ontology_key") == "fees.management_fee_rate"
     ]
     facts.sort(key=lambda item: item.get("step", 0))
     return [fact["value"] for fact in facts]
@@ -142,7 +141,8 @@ def test_second_run_does_not_rerun_documents(
     manager_dir.mkdir()
     shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26.pdf")
     out_dir = tmp_path / "out"
-    extract_folder(manager_dir, out_dir)
+    counts = extract_folder(manager_dir, out_dir)
+    assert counts["errors"] == 0
     result_path = out_dir / "documents" / RI_SHA / "result.json"
     first_mtime = result_path.stat().st_mtime_ns
     extract_folder(manager_dir, out_dir)
@@ -158,6 +158,12 @@ def test_as_of_order_filename_then_year_folder_then_mtime(tmp_path: Path) -> Non
     as_of, basis = resolve_as_of(by_name, by_name.relative_to(root))
     assert as_of == "2024-06-15"
     assert basis == "filename"
+
+    compact_name = root / "report-20240615.pdf"
+    compact_name.write_bytes(b"%PDF-1.4 minimal")
+    as_of_compact, basis_compact = resolve_as_of(compact_name, compact_name.relative_to(root))
+    assert as_of_compact == "2024-06-15"
+    assert basis_compact == "filename"
 
     year_dir = root / "2020"
     year_dir.mkdir()
@@ -178,6 +184,112 @@ def test_as_of_order_filename_then_year_folder_then_mtime(tmp_path: Path) -> Non
     as_of_mtime, basis_mtime = resolve_as_of(mtime_pdf, mtime_pdf.relative_to(root))
     assert as_of_mtime == "2019-03-04"
     assert basis_mtime == "file_mtime"
+
+
+def _stub_worker_result(
+    doc_dir: Path,
+    *,
+    sha256: str,
+    entity_ref: str,
+    as_of: str,
+    as_of_basis: str,
+) -> None:
+    payload = {
+        "sha256": sha256,
+        "entity_ref": entity_ref,
+        "as_of": as_of,
+        "as_of_basis": as_of_basis,
+        "status": "ok",
+        "worker_version": WORKER_VERSION,
+        "producers": {
+            "dl": {"status": "ok", "fact_count": 0, "message": None},
+            "imi": {"status": "ok", "fact_count": 0, "message": None},
+        },
+    }
+    extract_folder_module._write_result_json(doc_dir / "result.json", payload)
+
+
+def test_malformed_cached_result_is_rerun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo.pdf")
+    out_dir = tmp_path / "out"
+    doc_dir = out_dir / "documents" / RI_SHA
+    doc_dir.mkdir(parents=True)
+    (doc_dir / "result.json").write_text("{ incomplete", encoding="utf-8")
+
+    scheduled: list[bool] = []
+
+    def fake_run_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del command, timeout_seconds
+        scheduled.append(True)
+        _stub_worker_result(
+            doc_dir,
+            sha256=RI_SHA,
+            entity_ref="fund:manager",
+            as_of="2025-02-26",
+            as_of_basis="filename",
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    counts = extract_folder(manager_dir, out_dir)
+    assert scheduled
+    assert counts["documents"] == 1
+    assert counts["errors"] == 0
+
+
+def test_stale_entity_ref_invalidates_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26.pdf")
+    out_dir = tmp_path / "out"
+    doc_dir = out_dir / "documents" / RI_SHA
+    doc_dir.mkdir(parents=True)
+    _stub_worker_result(
+        doc_dir,
+        sha256=RI_SHA,
+        entity_ref="fund:stale",
+        as_of="2025-02-26",
+        as_of_basis="filename",
+    )
+
+    scheduled: list[bool] = []
+
+    def fake_run_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del command, timeout_seconds
+        scheduled.append(True)
+        _stub_worker_result(
+            doc_dir,
+            sha256=RI_SHA,
+            entity_ref="fund:manager",
+            as_of="2025-02-26",
+            as_of_basis="filename",
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    extract_folder(manager_dir, out_dir)
+    assert scheduled
+
+
+def test_hidden_parent_directories_are_skipped(tmp_path: Path) -> None:
+    root = tmp_path / "mgr"
+    hidden = root / ".archive"
+    hidden.mkdir(parents=True)
+    (hidden / "memo.pdf").write_bytes(b"%PDF-1.4 minimal")
+    assert find_pdfs(root) == []
 
 
 def test_missing_folder_exits_2_with_empty_stdout(

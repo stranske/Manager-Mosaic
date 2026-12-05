@@ -14,9 +14,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 def _producers_ready() -> bool:
     try:
+        import deliverable_render.cli.render_html  # noqa: F401
         import doc_lineage.emit.reference_run  # noqa: F401
         import inv_man_intake.cli.ingest  # noqa: F401
-        import deliverable_render.cli.render_html  # noqa: F401
     except ImportError:
         return False
     return True
@@ -30,9 +30,10 @@ def _ensure_producers_installed() -> None:
             [sys.executable, "-m", "pip", "install", "-r", "runner-requirements.txt"],
             cwd=REPO_ROOT,
         )
+        import deliverable_render.cli.render_html  # noqa: F401
         import doc_lineage.emit.reference_run  # noqa: F401
         import inv_man_intake.cli.ingest  # noqa: F401
-        import deliverable_render.cli.render_html  # noqa: F401
+
         return
     pytest.importorskip("doc_lineage.emit.reference_run")
     pytest.importorskip("inv_man_intake.cli.ingest")

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
-import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,20 +15,37 @@ from manager_mosaic.documents import WORKER_VERSION, sha256_file
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _DL_DIR = "dl"
 _IMI_DIR = "imi"
-_RUNNER_SUPPORT = Path(__file__).resolve().parents[2] / "runner_support" / "extraction_thresholds.yaml"
+_RUNNER_SUPPORT = (
+    Path(__file__).resolve().parents[2] / "runner_support" / "extraction_thresholds.yaml"
+)
 
 
 def _imi_threshold_config() -> Path:
     from inv_man_intake.run import DEFAULT_THRESHOLD_CONFIG_PATH
 
-    if DEFAULT_THRESHOLD_CONFIG_PATH.is_file():
-        return DEFAULT_THRESHOLD_CONFIG_PATH
+    default_path = Path(DEFAULT_THRESHOLD_CONFIG_PATH)
+    if default_path.is_file():
+        return default_path
     if _RUNNER_SUPPORT.is_file():
         return _RUNNER_SUPPORT
     raise FileNotFoundError(
-        "inv-man-intake threshold config not found; expected "
-        f"{DEFAULT_THRESHOLD_CONFIG_PATH} or {_RUNNER_SUPPORT}"
+        f"inv-man-intake threshold config not found; expected {default_path} or {_RUNNER_SUPPORT}"
     )
+
+
+def _write_result_json(out_dir: Path, result: dict[str, Any]) -> None:
+    target = out_dir / "result.json"
+    text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=out_dir,
+        delete=False,
+        suffix=".tmp",
+    ) as handle:
+        handle.write(text)
+        tmp_path = Path(handle.name)
+    tmp_path.replace(target)
 
 
 def _fee_fact_count(facts_path: Path, entity_ref: str) -> tuple[int, str | None]:
@@ -133,7 +149,7 @@ def run_document(
             )
         except ValueError as exc:
             if str(exc).startswith("no text segments recovered"):
-                result = {
+                result: dict[str, Any] = {
                     "sha256": sha256,
                     "entity_ref": entity_ref,
                     "as_of": as_of,
@@ -142,10 +158,7 @@ def run_document(
                     "worker_version": WORKER_VERSION,
                     "producers": {},
                 }
-                (out_dir / "result.json").write_text(
-                    json.dumps(result, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8",
-                )
+                _write_result_json(out_dir, result)
                 return result
             raise
 
@@ -160,7 +173,12 @@ def run_document(
     try:
         from doc_lineage.emit.reference_run import emit_reference_run
 
-        emit_reference_run(pdf_path, dl_dir, entity_ref=entity_ref, as_of=as_of)
+        with tempfile.TemporaryDirectory(prefix="mosaic-dl-stage-") as dl_parent:
+            dl_stage = Path(dl_parent)
+            emit_reference_run(pdf_path, dl_stage, entity_ref=entity_ref, as_of=as_of)
+            if dl_dir.exists():
+                shutil.rmtree(dl_dir)
+            shutil.copytree(dl_stage, dl_dir)
     except BaseException as exc:  # pragma: no cover - exercised via producer records
         dl_error = exc
 
@@ -181,11 +199,23 @@ def run_document(
                 pdf_name=pdf_copy.name,
             )
             threshold_config = _imi_threshold_config()
-            exit_code = imi_ingest.main(
-                [str(bundle), "--out", str(imi_dir), "--threshold-config", str(threshold_config)]
-            )
-            if exit_code != 0:
-                imi_error = RuntimeError(f"inv-man-intake exited {exit_code}")
+            with tempfile.TemporaryDirectory(prefix="mosaic-imi-stage-") as imi_parent:
+                imi_stage = Path(imi_parent)
+                exit_code = imi_ingest.main(
+                    [
+                        str(bundle),
+                        "--out",
+                        str(imi_stage),
+                        "--threshold-config",
+                        str(threshold_config),
+                    ]
+                )
+                if exit_code != 0:
+                    imi_error = RuntimeError(f"inv-man-intake exited {exit_code}")
+                elif imi_dir.exists():
+                    shutil.rmtree(imi_dir)
+                if imi_error is None:
+                    shutil.copytree(imi_stage, imi_dir)
     except BaseException as exc:  # pragma: no cover
         imi_error = exc
 
@@ -200,10 +230,7 @@ def run_document(
         "worker_version": WORKER_VERSION,
         "producers": {"dl": dl_record, "imi": imi_record},
     }
-    (out_dir / "result.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    _write_result_json(out_dir, result)
     return result
 
 
@@ -228,10 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.as_of_basis is not None:
         result["as_of_basis"] = args.as_of_basis
-        (args.out / "result.json").write_text(
-            json.dumps(result, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+        _write_result_json(args.out, result)
     return 0
 
 

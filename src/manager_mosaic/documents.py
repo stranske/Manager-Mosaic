@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-WORKER_VERSION = "1"
-
 import hashlib
 import json
 import re
@@ -11,9 +9,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-_FILENAME_DATE = re.compile(
-    r"(?P<ymd>(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})|(?P<compact>\d{8}))"
-)
+WORKER_VERSION = "1"
+
+_FILENAME_DATE = re.compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})|(?P<compact>\d{8})")
 _YEAR_FOLDER = re.compile(r"^(?P<year>\d{4})$")
 
 
@@ -28,6 +26,12 @@ def find_pdfs(root: Path) -> list[Path]:
         if name.startswith("~$") or name.startswith("."):
             continue
         if path.suffix.casefold() != ".pdf":
+            continue
+        try:
+            relative = path.relative_to(pdf_root)
+        except ValueError:
+            continue
+        if any(part.startswith(".") or part.startswith("~$") for part in relative.parts[:-1]):
             continue
         paths.append(path)
     return paths
@@ -103,15 +107,15 @@ def resolve_as_of(path: Path, relative_path: Path) -> tuple[str, str]:
     """Return ``(YYYY-MM-DD, basis)`` using filename, year folder, then mtime."""
     name = path.name
     for match in _FILENAME_DATE.finditer(name):
-        if match.group("ymd"):
-            year = int(match.group("y"))
-            month = int(match.group("m"))
-            day = int(match.group("d"))
-        else:
-            compact = match.group("compact")
+        compact = match.group("compact")
+        if compact is not None:
             year = int(compact[:4])
             month = int(compact[4:6])
             day = int(compact[6:8])
+        else:
+            year = int(match.group("y"))
+            month = int(match.group("m"))
+            day = int(match.group("d"))
         iso = _valid_calendar_date(year, month, day)
         if iso is not None:
             return iso, "filename"

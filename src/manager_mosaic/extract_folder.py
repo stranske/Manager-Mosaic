@@ -6,10 +6,11 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from manager_mosaic.documents import (
     WORKER_VERSION,
@@ -24,13 +25,41 @@ _DOCUMENTS_DIR = "documents"
 _RESULT_NAME = "result.json"
 
 
+def _write_result_json(path: Path, payload: dict[str, Any]) -> None:
+    text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=path.parent,
+        delete=False,
+        suffix=".tmp",
+    ) as handle:
+        handle.write(text)
+        tmp_path = Path(handle.name)
+    tmp_path.replace(path)
+
+
 def _read_result(path: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
     if payload.get("worker_version") != WORKER_VERSION:
         return None
-    return payload
+    return cast(dict[str, Any], payload)
+
+
+def _cached_result_matches(
+    cached: dict[str, Any],
+    *,
+    entity_ref: str,
+    as_of: str,
+) -> bool:
+    return cached.get("entity_ref") == entity_ref and cached.get("as_of") == as_of
 
 
 def _fee_facts_in_document(doc_dir: Path) -> int:
@@ -39,7 +68,11 @@ def _fee_facts_in_document(doc_dir: Path) -> int:
         facts_path = doc_dir / sub / "facts.json"
         if not facts_path.is_file():
             continue
-        facts = json.loads(facts_path.read_text(encoding="utf-8")).get("facts", [])
+        try:
+            raw = json.loads(facts_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        facts = raw.get("facts", [])
         if not isinstance(facts, list):
             continue
         total += sum(
@@ -98,7 +131,7 @@ def extract_folder(
     pool_size = workers if workers is not None else min(4, os.cpu_count() or 1)
 
     records: list[dict[str, Any]] = []
-    jobs: list[tuple[str, list[Path], Path, str, str, str, str, str, str]] = []
+    jobs: list[tuple[str, list[Path], Path, str, str, str, str, str, str, str]] = []
 
     for sha256, paths in sorted(grouped.items()):
         first_path = paths[0]
@@ -109,7 +142,11 @@ def extract_folder(
         doc_dir.mkdir(parents=True, exist_ok=True)
         result_path = doc_dir / _RESULT_NAME
         existing = _read_result(result_path)
-        if existing is not None:
+        if existing is not None and _cached_result_matches(
+            existing,
+            entity_ref=entity_ref,
+            as_of=as_of,
+        ):
             records.append(
                 {
                     "sha256": sha256,
@@ -140,9 +177,18 @@ def extract_folder(
     def _execute(
         job: tuple[str, list[Path], Path, str, str, str, str, str, str, str],
     ) -> dict[str, Any]:
-        sha256, paths, doc_dir, pdf, entity_ref, fund_name, mgr_name, as_of, as_of_basis, fund_basis = (
-            job
-        )
+        (
+            sha256,
+            paths,
+            doc_dir,
+            pdf,
+            entity_ref,
+            fund_name,
+            mgr_name,
+            as_of,
+            as_of_basis,
+            fund_basis,
+        ) = job
         command = [
             sys.executable,
             "-m",
@@ -177,10 +223,7 @@ def extract_folder(
                     "producers": {},
                     "message": last_line,
                 }
-                (doc_dir / _RESULT_NAME).write_text(
-                    json.dumps(payload, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8",
-                )
+                _write_result_json(doc_dir / _RESULT_NAME, payload)
         except subprocess.TimeoutExpired:
             run_status = "timeout"
             payload = {
@@ -192,10 +235,7 @@ def extract_folder(
                 "worker_version": WORKER_VERSION,
                 "producers": {},
             }
-            (doc_dir / _RESULT_NAME).write_text(
-                json.dumps(payload, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
+            _write_result_json(doc_dir / _RESULT_NAME, payload)
 
         result = _read_result(doc_dir / _RESULT_NAME)
         return {
@@ -224,11 +264,7 @@ def extract_folder(
     with_fee_facts = sum(
         1 for rec in records if _fee_facts_in_document(documents_root / rec["sha256"]) > 0
     )
-    errors = sum(
-        1
-        for rec in records
-        if rec["status"] in {"error", "worker_crash", "timeout"}
-    )
+    errors = sum(1 for rec in records if rec["status"] in {"error", "worker_crash", "timeout"})
     return {
         "documents": len(records),
         "no_text_layer": no_text_layer,
