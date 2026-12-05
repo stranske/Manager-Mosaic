@@ -973,6 +973,182 @@
       "snapshot_note": "Accessor correctness is verified on this implementation branch, not the historical top-level audit base. It does not reclassify the parent result-type defects recorded for issue 101 at that base."
     },
     {
+      "source": "src/manager_mosaic/documents.py:find_pdfs",
+      "classification": "already-correct",
+      "rule": "Recursive PDF discovery under a manager folder; ignores symlinks and temp or hidden names.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_real_memos_give_expected_statements"
+    },
+    {
+      "source": "src/manager_mosaic/documents.py:sha256_file",
+      "classification": "already-correct",
+      "rule": "Content-hash PDFs in 64 KiB chunks for deduplication.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_same_bytes_in_two_paths_count_once"
+    },
+    {
+      "source": "src/manager_mosaic/documents.py:group_by_content",
+      "classification": "already-correct",
+      "rule": "Group PDF paths by SHA-256 so duplicate bytes count once while preserving every path.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_same_bytes_in_two_paths_count_once"
+    },
+    {
+      "source": "src/manager_mosaic/documents.py:fund_slug",
+      "classification": "already-correct",
+      "rule": "Normalize fund display names to entity_ref slugs aligned with identity_refs rules.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_real_memos_give_expected_statements"
+    },
+    {
+      "source": "src/manager_mosaic/documents.py:load_fund_map",
+      "classification": "already-correct",
+      "rule": "Load optional fund-map JSON and reject unknown top-level keys.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_real_memos_give_expected_statements"
+    },
+    {
+      "source": "src/manager_mosaic/documents.py:resolve_fund",
+      "classification": "already-correct",
+      "rule": "Resolve fund name and entity_ref from relative path, manager folder, or fund map matches.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_real_memos_give_expected_statements"
+    },
+    {
+      "source": "src/manager_mosaic/documents.py:resolve_as_of",
+      "classification": "already-correct",
+      "rule": "Infer as-of date from filename, year folder, or file mtime in priority order.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_as_of_order_filename_then_year_folder_then_mtime"
+    },
+    {
+      "source": "src/manager_mosaic/document_worker.py:run_document",
+      "classification": "already-correct",
+      "rule": "Per-PDF Doc-Lineage and Inv-Man-Intake worker; text-layer gate, producer isolation, result.json.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_pdf_without_text_is_counted_not_dropped"
+    },
+    {
+      "source": "src/manager_mosaic/document_worker.py:main",
+      "classification": "already-correct",
+      "rule": "CLI entry point for manager_mosaic.document_worker subprocess invocations.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_real_memos_give_expected_statements"
+    },
+    {
+      "source": "src/manager_mosaic/extract_folder.py:extract_folder",
+      "classification": "already-correct",
+      "rule": "Walk manager PDF folder, dedupe by hash, run workers with resumable result.json caching.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_second_run_does_not_rerun_documents"
+    },
+    {
+      "source": "src/manager_mosaic/extract_folder.py:main",
+      "classification": "already-correct",
+      "rule": "CLI entry point for extract_folder; JSON summary on stdout or exit 2 when folder missing or empty.",
+      "issues": [
+        213
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#213); acceptance-tested upstream of mosaic-import; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_missing_folder_exits_2_with_empty_stdout"
+    },
+    {
       "source": "src/manager_mosaic/importer.py:FactFileError",
       "classification": "already-correct",
       "rule": "Run-folder fact-set/v1 validation refusal error naming the input file and variable_id.",
