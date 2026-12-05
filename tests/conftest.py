@@ -103,7 +103,9 @@ def test_producers_ready_true_when_all_submodules_importable(
     monkeypatch.setattr(
         importlib,
         "import_module",
-        lambda name, package=None: stub if name in _PRODUCER_MODULES else importlib.__import__(name),
+        lambda name, package=None: (
+            stub if name in _PRODUCER_MODULES else importlib.__import__(name)
+        ),
     )
     assert _producers_ready()
 
