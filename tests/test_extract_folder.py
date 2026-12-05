@@ -357,6 +357,44 @@ def test_hidden_parent_directories_are_skipped(tmp_path: Path) -> None:
     assert find_pdfs(root) == []
 
 
+def test_empty_manager_folder_exits_2_with_empty_stdout(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    exit_code = main([str(empty), "--output", str(tmp_path / "out")])
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert captured.out == ""
+    assert "no pdf" in captured.err.lower()
+
+
+def test_main_prints_single_json_summary_line(
+    producers_installed: None,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del producers_installed
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26.pdf")
+    out_dir = tmp_path / "out"
+    exit_code = main([str(manager_dir), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert captured.err == ""
+    lines = [line for line in captured.out.splitlines() if line.strip()]
+    assert lines == [lines[0]]
+    payload = json.loads(lines[0])
+    assert payload == {
+        "documents": 1,
+        "errors": 0,
+        "no_text_layer": 0,
+        "with_fee_facts": 1,
+    }
+
+
 def test_missing_folder_exits_2_with_empty_stdout(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
