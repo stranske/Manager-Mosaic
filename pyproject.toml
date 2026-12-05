@@ -42,6 +42,7 @@ Repository = "https://github.com/stranske/Manager-Mosaic"
 
 [project.scripts]
 mosaic-import = "manager_mosaic.importer:main"
+mosaic-run = "manager_mosaic.run:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
