@@ -1,0 +1,277 @@
+"""Walk a manager folder of PDFs and run Doc-Lineage and Inv-Man-Intake per document."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+from manager_mosaic.documents import (
+    WORKER_VERSION,
+    find_pdfs,
+    group_by_content,
+    load_fund_map,
+    resolve_as_of,
+    resolve_fund,
+)
+
+_DOCUMENTS_DIR = "documents"
+_RESULT_NAME = "result.json"
+
+
+def _read_result(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if payload.get("worker_version") != WORKER_VERSION:
+        return None
+    return payload
+
+
+def _fee_facts_in_document(doc_dir: Path) -> int:
+    total = 0
+    for sub in ("dl", "imi"):
+        facts_path = doc_dir / sub / "facts.json"
+        if not facts_path.is_file():
+            continue
+        facts = json.loads(facts_path.read_text(encoding="utf-8")).get("facts", [])
+        if not isinstance(facts, list):
+            continue
+        total += sum(
+            1
+            for fact in facts
+            if isinstance(fact, dict) and fact.get("ontology_key") == "fees.management_fee_rate"
+        )
+    return total
+
+
+def _document_status(result: dict[str, Any] | None, *, run_status: str | None) -> str:
+    if run_status is not None:
+        return run_status
+    if result is None:
+        return "error"
+    return str(result.get("status", "error"))
+
+
+def _run_worker(
+    command: list[str],
+    *,
+    timeout_seconds: int,
+) -> tuple[int, str, str]:
+    completed = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        timeout=timeout_seconds,
+        check=False,
+    )
+    stderr = completed.stderr or ""
+    last_line = stderr.strip().splitlines()[-1] if stderr.strip() else ""
+    return completed.returncode, stderr, last_line
+
+
+def extract_folder(
+    manager_dir: Path,
+    out_dir: Path,
+    *,
+    fund_map: dict[str, Any] | None = None,
+    workers: int | None = None,
+    timeout_seconds: int = 300,
+) -> dict[str, int]:
+    manager_path = manager_dir.expanduser().resolve()
+    output_path = out_dir.expanduser().resolve()
+    pdfs = find_pdfs(manager_path)
+    if not pdfs:
+        raise FileNotFoundError(f"no PDF files under {manager_path}")
+
+    grouped = group_by_content(pdfs)
+    output_path.mkdir(parents=True, exist_ok=True)
+    documents_root = output_path / _DOCUMENTS_DIR
+    documents_root.mkdir(parents=True, exist_ok=True)
+
+    manager_name = manager_path.name
+    pool_size = workers if workers is not None else min(4, os.cpu_count() or 1)
+
+    records: list[dict[str, Any]] = []
+    jobs: list[tuple[str, list[Path], Path, str, str, str, str, str, str]] = []
+
+    for sha256, paths in sorted(grouped.items()):
+        first_path = paths[0]
+        relative = first_path.relative_to(manager_path)
+        fund_name, entity_ref, fund_basis = resolve_fund(relative, manager_name, fund_map)
+        as_of, as_of_basis = resolve_as_of(first_path, relative)
+        doc_dir = documents_root / sha256
+        doc_dir.mkdir(parents=True, exist_ok=True)
+        result_path = doc_dir / _RESULT_NAME
+        existing = _read_result(result_path)
+        if existing is not None:
+            records.append(
+                {
+                    "sha256": sha256,
+                    "paths": [str(p.relative_to(manager_path)) for p in sorted(paths)],
+                    "entity_ref": entity_ref,
+                    "fund_basis": fund_basis,
+                    "as_of": as_of,
+                    "as_of_basis": as_of_basis,
+                    "status": _document_status(existing, run_status=None),
+                }
+            )
+            continue
+        jobs.append(
+            (
+                sha256,
+                paths,
+                doc_dir,
+                str(first_path),
+                entity_ref,
+                fund_name,
+                manager_name,
+                as_of,
+                as_of_basis,
+                fund_basis,
+            )
+        )
+
+    def _execute(
+        job: tuple[str, list[Path], Path, str, str, str, str, str, str, str],
+    ) -> dict[str, Any]:
+        sha256, paths, doc_dir, pdf, entity_ref, fund_name, mgr_name, as_of, as_of_basis, fund_basis = (
+            job
+        )
+        command = [
+            sys.executable,
+            "-m",
+            "manager_mosaic.document_worker",
+            "--pdf",
+            pdf,
+            "--out",
+            str(doc_dir),
+            "--entity-ref",
+            entity_ref,
+            "--fund-name",
+            fund_name,
+            "--manager-name",
+            mgr_name,
+            "--as-of",
+            as_of,
+            "--as-of-basis",
+            as_of_basis,
+        ]
+        run_status: str | None = None
+        try:
+            return_code, _, last_line = _run_worker(command, timeout_seconds=timeout_seconds)
+            if return_code != 0:
+                run_status = "worker_crash"
+                payload = {
+                    "sha256": sha256,
+                    "entity_ref": entity_ref,
+                    "as_of": as_of,
+                    "as_of_basis": as_of_basis,
+                    "status": run_status,
+                    "worker_version": WORKER_VERSION,
+                    "producers": {},
+                    "message": last_line,
+                }
+                (doc_dir / _RESULT_NAME).write_text(
+                    json.dumps(payload, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
+        except subprocess.TimeoutExpired:
+            run_status = "timeout"
+            payload = {
+                "sha256": sha256,
+                "entity_ref": entity_ref,
+                "as_of": as_of,
+                "as_of_basis": as_of_basis,
+                "status": run_status,
+                "worker_version": WORKER_VERSION,
+                "producers": {},
+            }
+            (doc_dir / _RESULT_NAME).write_text(
+                json.dumps(payload, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+
+        result = _read_result(doc_dir / _RESULT_NAME)
+        return {
+            "sha256": sha256,
+            "paths": [str(p.relative_to(manager_path)) for p in sorted(paths)],
+            "entity_ref": entity_ref,
+            "fund_basis": fund_basis,
+            "as_of": as_of,
+            "as_of_basis": as_of_basis,
+            "status": _document_status(result, run_status=run_status),
+        }
+
+    if jobs:
+        with ThreadPoolExecutor(max_workers=pool_size) as executor:
+            futures = [executor.submit(_execute, job) for job in jobs]
+            for future in as_completed(futures):
+                records.append(future.result())
+
+    records.sort(key=lambda item: item["sha256"])
+    (output_path / "documents.json").write_text(
+        json.dumps(records, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    no_text_layer = sum(1 for rec in records if rec["status"] == "no_text_layer")
+    with_fee_facts = sum(
+        1 for rec in records if _fee_facts_in_document(documents_root / rec["sha256"]) > 0
+    )
+    errors = sum(
+        1
+        for rec in records
+        if rec["status"] in {"error", "worker_crash", "timeout"}
+    )
+    return {
+        "documents": len(records),
+        "no_text_layer": no_text_layer,
+        "with_fee_facts": with_fee_facts,
+        "errors": errors,
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="manager_mosaic.extract_folder")
+    parser.add_argument("manager_dir", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--fund-map", type=Path, default=None)
+    parser.add_argument("--workers", type=int, default=None)
+    parser.add_argument("--timeout-seconds", type=int, default=300)
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    manager_dir = args.manager_dir.expanduser().resolve()
+    if not manager_dir.is_dir():
+        print(f"error: manager folder not found: {manager_dir}", file=sys.stderr)
+        return 2
+
+    fund_map_payload: dict[str, Any] | None = None
+    if args.fund_map is not None:
+        fund_map_payload = load_fund_map(args.fund_map)
+
+    try:
+        counts = extract_folder(
+            manager_dir,
+            args.output,
+            fund_map=fund_map_payload,
+            workers=args.workers,
+            timeout_seconds=args.timeout_seconds,
+        )
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    print(json.dumps(counts, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

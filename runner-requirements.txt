@@ -1,0 +1,2 @@
+inv-man-intake[extraction-doc-lineage] @ git+https://github.com/stranske/Inv-Man-Intake.git@313504b28eef32853e21e0bb40ce6a095c4e914b
+deliverable-render @ git+https://github.com/stranske/Deliverable-Render.git@27a65df34783b243e14780458f2362c8677526b1
