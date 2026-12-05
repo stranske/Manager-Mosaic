@@ -3,29 +3,23 @@
 from __future__ import annotations
 
 import importlib
-import os
 import sys
 from types import ModuleType
-from unittest.mock import MagicMock
 
 import pytest
 
 # Import the helper functions from conftest
 from tests.conftest import (
-    REPO_ROOT,
     _PRODUCER_MODULES,
     _ensure_producers_installed,
-    _load_producer_modules,
-    _pip_install_runner_requirements,
     _producers_ready,
 )
 
 
-def test_producers_installed_fixture() -> None:
-    """Test that producers_installed fixture can be used without error."""
-    # This is a smoke test that the fixture works
-    # In actual use, it would be a fixture parameter, but we test the underlying function
-    pass
+def test_producers_installed_fixture(producers_installed: None) -> None:
+    """Session fixture installs or skips producers before acceptance tests run."""
+    del producers_installed
+    assert _producers_ready()
 
 
 def test_producers_ready_false_when_one_submodule_missing(
@@ -81,7 +75,7 @@ def test_ensure_producers_skips_when_one_submodule_import_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test that _ensure_producers_installed skips when package roots import but one required submodule does not.
-    
+
     This tests the end-to-end case where:
     - The producer packages are installed (package root imports succeed)
     - But one required submodule raises ImportError
@@ -89,10 +83,10 @@ def test_ensure_producers_skips_when_one_submodule_import_fails(
     """
     # Create stubs for the modules that succeed
     stub_success = ModuleType("producer_stub_success")
-    
+
     # Create a stub that will be used by importlib.import_module
     original_import = importlib.import_module
-    
+
     def patched_import_module(name: str, package: str | None = None) -> ModuleType:
         del package
         # Two modules succeed - return stub and add to sys.modules
@@ -107,10 +101,10 @@ def test_ensure_producers_skips_when_one_submodule_import_fails(
         return original_import(name)
 
     monkeypatch.setattr(importlib, "import_module", patched_import_module)
-    
+
     # We're outside CI
     monkeypatch.delenv("CI", raising=False)
-    
+
     # Clear any cached imports for the producer modules
     for module_name in _PRODUCER_MODULES:
         parts = module_name.split(".")
@@ -118,7 +112,7 @@ def test_ensure_producers_skips_when_one_submodule_import_fails(
             partial = ".".join(parts[:i])
             if partial in sys.modules:
                 del sys.modules[partial]
-    
+
     # Call _ensure_producers_installed and expect it to raise pytest.skip.Exception
     # because it will iterate through _PRODUCER_MODULES and one will fail
     with pytest.raises(pytest.skip.Exception):
