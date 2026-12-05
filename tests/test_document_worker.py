@@ -29,6 +29,17 @@ def _noop_text_check(
     del pdf_path, output_dir, allow_docling, ocr_enabled
 
 
+def _no_text_check(
+    pdf_path: Path,
+    *,
+    output_dir: Path,
+    allow_docling: bool,
+    ocr_enabled: bool,
+) -> None:
+    del pdf_path, output_dir, allow_docling, ocr_enabled
+    raise ValueError("no text segments recovered from document")
+
+
 def _install_producer_stubs(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -69,6 +80,43 @@ def _write_dl_facts(stage: Path, entity_ref: str) -> None:
         ]
     }
     (stage / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_no_text_layer_skips_producers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out_dir = tmp_path / "doc"
+    producers_called: list[str] = []
+
+    def fail_if_called(pdf_path: Path, stage: Path, *, entity_ref: str, as_of: str) -> None:
+        del pdf_path, stage, entity_ref, as_of
+        producers_called.append("dl")
+        raise AssertionError("emit_reference_run should not run for no-text PDF")
+
+    def fail_imi(argv: list[str]) -> int:
+        del argv
+        producers_called.append("imi")
+        raise AssertionError("imi ingest should not run for no-text PDF")
+
+    _install_producer_stubs(monkeypatch, emit_reference_run=fail_if_called, imi_main=fail_imi)
+    ingest_mod = sys.modules["doc_lineage.ingest"]
+    ingest_mod.ingest_document = _no_text_check
+
+    result = run_document(
+        RI_PDF,
+        out_dir,
+        entity_ref=ENTITY_REF,
+        fund_name="Fund",
+        manager_name="Mgr",
+        as_of="2025-02-26",
+    )
+
+    assert result["status"] == "no_text_layer"
+    assert result["producers"] == {}
+    assert not producers_called
+    assert not (out_dir / "dl").exists()
+    assert not (out_dir / "imi").exists()
 
 
 def test_dl_failure_does_not_leave_stale_fee_facts(
