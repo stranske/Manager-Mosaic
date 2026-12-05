@@ -282,13 +282,22 @@ def test_render_failure_for_one_fund_does_not_stop_the_next(
             assert not page.exists()
             if exit_code:
                 page.write_text("incomplete output", encoding="utf-8")
-            return exit_code, "", message if exit_code else ""
+                script = (
+                    "import sys\n"
+                    "print('render started', file=sys.stderr)\n"
+                    f"print({message!r}, file=sys.stderr)\n"
+                    f"sys.exit({exit_code})\n"
+                )
+                return run_stage([command[0], "-c", script])
+            return run_stage([command[0], "-c", "pass"])
         return run_stage(command)
 
     monkeypatch.setattr(run_module, "_run_stage", fail_alpha_render)
 
     assert main(argv) == 1
-    assert _stdout_counts(capsys)["pages_written"] == 1
+    counts = _stdout_counts(capsys)
+    assert counts["pages_written"] == 1
+    assert counts["fund_errors"] == 1
     fund_dir = out_dir / "funds" / "alpha_fund"
     assert not (fund_dir / "alpha_fund.html").exists()
     summary = json.loads((fund_dir / "summary.json").read_text())
@@ -296,8 +305,11 @@ def test_render_failure_for_one_fund_does_not_stop_the_next(
     assert summary["error"] == {"stage": "render", "exit_code": exit_code, "message": message}
     run_summary = json.loads((out_dir / "run-summary.json").read_text())
     [error] = run_summary["fund_errors"]
-    assert error["fund"] == "Alpha Fund"
-    assert error["stage"] == "render"
+    assert error == {
+        "fund": "Alpha Fund",
+        "entity_ref": "fund:alpha_fund",
+        **summary["error"],
+    }
     assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
 
 
