@@ -238,3 +238,52 @@ def test_management_fee_entity_ref_mismatch(
     imi = result["producers"]["imi"]
     assert imi["status"] == "ok"
     assert imi["fact_count"] == 0
+
+
+def test_non_fee_fact_entity_ref_mismatch_is_reported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out_dir = tmp_path / "doc"
+
+    def mixed_ref_dl(pdf_path: Path, stage: Path, *, entity_ref: str, as_of: str) -> None:
+        del pdf_path, entity_ref, as_of
+        stage.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "facts": [
+                {
+                    "ontology_key": "fees.management_fee_rate",
+                    "entity_ref": ENTITY_REF,
+                    "value": 0.02,
+                    "step": 0,
+                },
+                {
+                    "ontology_key": "fund.vintage_year",
+                    "entity_ref": "fund:other",
+                    "value": 2024,
+                    "step": 1,
+                },
+            ]
+        }
+        (stage / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    def empty_imi(argv: list[str]) -> int:
+        out = Path(argv[argv.index("--out") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "facts.json").write_text(json.dumps({"facts": []}), encoding="utf-8")
+        return 0
+
+    _install_producer_stubs(monkeypatch, emit_reference_run=mixed_ref_dl, imi_main=empty_imi)
+
+    result = run_document(
+        RI_PDF,
+        out_dir,
+        entity_ref=ENTITY_REF,
+        fund_name="Fund",
+        manager_name="Mgr",
+        as_of="2025-02-26",
+    )
+
+    dl = result["producers"]["dl"]
+    assert dl["status"] == "entity_ref_mismatch"
+    assert dl["fact_count"] == 1
