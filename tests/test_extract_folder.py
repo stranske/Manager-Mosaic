@@ -160,7 +160,11 @@ def test_second_run_does_not_rerun_documents(
     assert first_mtime == second_mtime
 
 
-def test_as_of_order_filename_then_year_folder_then_mtime(tmp_path: Path) -> None:
+def test_as_of_order_filename_then_year_folder_then_mtime(
+    producers_installed: None,
+    tmp_path: Path,
+) -> None:
+    del producers_installed
     root = tmp_path / "mgr"
     root.mkdir()
     by_name = root / "report-2024-06-15.pdf"
@@ -308,6 +312,53 @@ def test_worker_timeout_increments_errors(
     assert records[0]["status"] == "timeout"
 
 
+def test_stale_worker_version_invalidates_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26.pdf")
+    out_dir = tmp_path / "out"
+    doc_dir = out_dir / "documents" / RI_SHA
+    doc_dir.mkdir(parents=True)
+    payload = {
+        "sha256": RI_SHA,
+        "entity_ref": "fund:bpea_private_equity_fund_ix",
+        "as_of": "2025-02-26",
+        "as_of_basis": "filename",
+        "status": "ok",
+        "worker_version": "0",
+        "producers": {
+            "dl": {"status": "ok", "fact_count": 0, "message": None},
+            "imi": {"status": "ok", "fact_count": 0, "message": None},
+        },
+    }
+    extract_folder_module._write_result_json(doc_dir / "result.json", payload)
+
+    scheduled: list[bool] = []
+
+    def fake_run_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del command, timeout_seconds
+        scheduled.append(True)
+        _stub_worker_result(
+            doc_dir,
+            sha256=RI_SHA,
+            entity_ref="fund:bpea_private_equity_fund_ix",
+            as_of="2025-02-26",
+            as_of_basis="filename",
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    extract_folder(manager_dir, out_dir)
+    assert scheduled
+
+
 def test_stale_entity_ref_invalidates_cache(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -396,9 +447,11 @@ def test_main_prints_single_json_summary_line(
 
 
 def test_missing_folder_exits_2_with_empty_stdout(
+    producers_installed: None,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    del producers_installed
     missing = tmp_path / "missing"
     exit_code = main([str(missing), "--output", str(tmp_path / "out")])
     captured = capsys.readouterr()
