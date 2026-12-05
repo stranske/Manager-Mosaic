@@ -164,8 +164,10 @@ def run_document(
 
     dl_dir = out_dir / _DL_DIR
     imi_dir = out_dir / _IMI_DIR
-    dl_dir.mkdir(parents=True, exist_ok=True)
-    imi_dir.mkdir(parents=True, exist_ok=True)
+    if dl_dir.exists():
+        shutil.rmtree(dl_dir)
+    if imi_dir.exists():
+        shutil.rmtree(imi_dir)
 
     dl_error: BaseException | None = None
     imi_error: BaseException | None = None
@@ -176,8 +178,6 @@ def run_document(
         with tempfile.TemporaryDirectory(prefix="mosaic-dl-stage-") as dl_parent:
             dl_stage = Path(dl_parent)
             emit_reference_run(pdf_path, dl_stage, entity_ref=entity_ref, as_of=as_of)
-            if dl_dir.exists():
-                shutil.rmtree(dl_dir)
             shutil.copytree(dl_stage, dl_dir)
     except BaseException as exc:  # pragma: no cover - exercised via producer records
         dl_error = exc
@@ -212,9 +212,7 @@ def run_document(
                 )
                 if exit_code != 0:
                     imi_error = RuntimeError(f"inv-man-intake exited {exit_code}")
-                elif imi_dir.exists():
-                    shutil.rmtree(imi_dir)
-                if imi_error is None:
+                elif imi_error is None:
                     shutil.copytree(imi_stage, imi_dir)
     except BaseException as exc:  # pragma: no cover
         imi_error = exc

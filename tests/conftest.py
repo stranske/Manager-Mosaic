@@ -64,9 +64,8 @@ def _ensure_producers_installed() -> None:
             finally:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
         return
-    pytest.importorskip("doc_lineage")
-    pytest.importorskip("inv_man_intake")
-    pytest.importorskip("deliverable_render")
+    for module in _PRODUCER_MODULES:
+        pytest.importorskip(module)
 
 
 @pytest.fixture(scope="session")
