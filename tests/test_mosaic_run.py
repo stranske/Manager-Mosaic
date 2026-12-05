@@ -175,3 +175,79 @@ def test_empty_folder_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert exit_code == 2
     assert captured.out == ""
     assert "no pdf" in captured.err.lower()
+
+
+def test_older_statement_of_a_producer_is_listed_as_not_shown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import manager_mosaic.run as run_module
+
+    manager_dir = tmp_path / "Acme"
+    manager_dir.mkdir()
+    out_dir = tmp_path / "run"
+    docs = [("a" * 64, "2025-01-01", "doc-old"), ("b" * 64, "2025-03-31", "doc-new")]
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        records = []
+        for sha, as_of, document_id in docs:
+            run_dir = output_path / "documents" / sha / "dl"
+            run_dir.mkdir(parents=True)
+            fact = {
+                "ontology_key": "fees.management_fee_rate",
+                "as_of": as_of,
+                "document_id": document_id,
+            }
+            payload = {"producer": "doc-lineage", "facts": [fact]}
+            (run_dir / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
+            records.append(
+                {"sha256": sha, "entity_ref": "fund:acme", "paths": [f"{sha}.pdf"], "as_of": as_of}
+            )
+        (output_path / "documents.json").write_text(json.dumps(records), encoding="utf-8")
+        return {"documents": len(records), "no_text_layer": 0}
+
+    def fake_run_stage(command: list[str]) -> tuple[int, str, str]:
+        if "manager_mosaic.importer" in command:
+            return 0, json.dumps({"groups": 1, "discrepancies": 0}) + "\n", ""
+        Path(command[command.index("--out") + 1]).write_text("<html></html>", encoding="utf-8")
+        return 0, "", ""
+
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+    monkeypatch.setattr(run_module, "_run_stage", fake_run_stage)
+
+    exit_code = main([str(manager_dir), "--output", str(out_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out.strip())["pages_written"] == 1
+    assert "Acme: 1 statement(s) with fee facts not shown" in captured.err
+    summary = json.loads((out_dir / "funds" / "acme" / "summary.json").read_text())
+    assert summary["fund"] == "Acme"
+    assert summary["entity_ref"] == "fund:acme"
+    assert summary["documents"] == ["a" * 64, "b" * 64]
+    assert summary["producers"] == ["doc-lineage"]
+    assert summary["importer_counts"] == {"groups": 1, "discrepancies": 0}
+    assert summary["page"] == "funds/acme/acme.html"
+    assert summary["statements_not_shown"] == [
+        {
+            "sha256": "a" * 64,
+            "producer": "doc-lineage",
+            "as_of": "2025-01-01",
+            "shown_instead": "b" * 64,
+        }
+    ]
+
+
+def test_same_as_of_is_ordered_by_document_id_like_the_importer() -> None:
+    from manager_mosaic.run import _statements_not_shown
+
+    statements = [
+        {"sha256": "x", "producer": "p", "as_of": "2025-01-01", "document_id": "doc-b"},
+        {"sha256": "y", "producer": "p", "as_of": "2025-01-01", "document_id": "doc-a"},
+        {"sha256": "z", "producer": "q", "as_of": "2024-01-01", "document_id": "doc-c"},
+    ]
+
+    hidden = _statements_not_shown(statements)
+
+    assert [(item["sha256"], item["shown_instead"]) for item in hidden] == [("y", "x")]
