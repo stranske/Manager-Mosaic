@@ -110,9 +110,11 @@ def test_no_text_layer_skips_producers(
         fund_name="Fund",
         manager_name="Mgr",
         as_of="2025-02-26",
+        as_of_basis="filename",
     )
 
     assert result["status"] == "no_text_layer"
+    assert result["as_of_basis"] == "filename"
     assert result["producers"] == {}
     assert not producers_called
     assert not (out_dir / "dl").exists()

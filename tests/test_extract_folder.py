@@ -123,6 +123,9 @@ def test_pdf_without_text_is_counted_not_dropped(
     doc_dir = out_dir / "documents" / documents[0]["sha256"]
     assert not (doc_dir / "dl").exists()
     assert not (doc_dir / "imi").exists()
+    result = json.loads((doc_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["status"] == "no_text_layer"
+    assert result["as_of_basis"] == documents[0]["as_of_basis"]
 
 
 def test_same_bytes_in_two_paths_count_once(

@@ -128,6 +128,7 @@ def run_document(
     fund_name: str,
     manager_name: str,
     as_of: str,
+    as_of_basis: str | None = None,
 ) -> dict[str, Any]:
     pdf_path = pdf_path.expanduser().resolve()
     out_dir = out_dir.expanduser().resolve()
@@ -153,7 +154,7 @@ def run_document(
                     "sha256": sha256,
                     "entity_ref": entity_ref,
                     "as_of": as_of,
-                    "as_of_basis": None,
+                    "as_of_basis": as_of_basis,
                     "status": "no_text_layer",
                     "worker_version": WORKER_VERSION,
                     "producers": {},
@@ -223,7 +224,7 @@ def run_document(
         "sha256": sha256,
         "entity_ref": entity_ref,
         "as_of": as_of,
-        "as_of_basis": None,
+        "as_of_basis": as_of_basis,
         "status": _overall_status(dl_record, imi_record),
         "worker_version": WORKER_VERSION,
         "producers": {"dl": dl_record, "imi": imi_record},
@@ -243,17 +244,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--as-of-basis", default=None)
     args = parser.parse_args(argv)
 
-    result = run_document(
+    run_document(
         args.pdf,
         args.out,
         entity_ref=args.entity_ref,
         fund_name=args.fund_name,
         manager_name=args.manager_name,
         as_of=args.as_of,
+        as_of_basis=args.as_of_basis,
     )
-    if args.as_of_basis is not None:
-        result["as_of_basis"] = args.as_of_basis
-        _write_result_json(args.out, result)
     return 0
 
 
