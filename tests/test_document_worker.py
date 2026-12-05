@@ -167,7 +167,7 @@ def test_management_fee_entity_ref_mismatch(
 
     def empty_imi(argv: list[str]) -> int:
         out = Path(argv[argv.index("--out") + 1])
-        out.mkdir(parents=True)
+        out.mkdir(parents=True, exist_ok=True)
         (out / "facts.json").write_text(json.dumps({"facts": []}), encoding="utf-8")
         return 0
 
@@ -185,3 +185,6 @@ def test_management_fee_entity_ref_mismatch(
     dl = result["producers"]["dl"]
     assert dl["status"] == "entity_ref_mismatch"
     assert dl["fact_count"] == 1
+    imi = result["producers"]["imi"]
+    assert imi["status"] == "ok"
+    assert imi["fact_count"] == 0

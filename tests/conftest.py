@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -76,3 +77,47 @@ def producers_installed() -> None:
 
 def test_producers_installed_fixture(producers_installed: None) -> None:
     del producers_installed
+
+
+def test_producers_ready_false_when_one_submodule_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = ModuleType("producer_stub")
+
+    def import_module(name: str, package: str | None = None) -> ModuleType:
+        del package
+        if name == "doc_lineage.emit.reference_run":
+            raise ImportError("simulated missing submodule")
+        if name in _PRODUCER_MODULES:
+            return stub
+        return importlib.__import__(name)
+
+    monkeypatch.setattr(importlib, "import_module", import_module)
+    assert not _producers_ready()
+
+
+def test_producers_ready_true_when_all_submodules_importable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = ModuleType("producer_stub")
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, package=None: stub if name in _PRODUCER_MODULES else importlib.__import__(name),
+    )
+    assert _producers_ready()
+
+
+def test_ensure_producers_importorskip_when_missing_outside_ci(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(sys.modules[__name__], "_producers_ready", lambda: False)
+
+    def fail_importorskip(module: str, **kwargs: object) -> None:
+        del kwargs
+        raise pytest.skip.Exception(f"missing {module}")
+
+    monkeypatch.setattr(pytest, "importorskip", fail_importorskip)
+    with pytest.raises(pytest.skip.Exception):
+        _ensure_producers_installed()
