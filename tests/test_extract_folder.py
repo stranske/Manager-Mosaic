@@ -96,6 +96,15 @@ def test_real_memos_give_expected_statements(
             if fact.get("ontology_key") == "fees.management_fee_rate":
                 assert fact["entity_ref"] == ENTITY_REF
 
+    for sha in (RI_SHA, NJ_SHA):
+        result = json.loads(
+            (out_dir / "documents" / sha / "result.json").read_text(encoding="utf-8")
+        )
+        producers = result["producers"]
+        for key in ("dl", "imi"):
+            record = producers[key]
+            assert record["status"] == "ok", (sha, key, record)
+
 
 def test_pdf_without_text_is_counted_not_dropped(
     producers_installed: None,
