@@ -94,8 +94,7 @@ def test_real_memos_give_expected_statements(
     for facts_path in (ri_facts, nj_facts):
         payload = json.loads(facts_path.read_text(encoding="utf-8"))
         for fact in payload["facts"]:
-            if fact.get("ontology_key") == "fees.management_fee_rate":
-                assert fact["entity_ref"] == ENTITY_REF
+            assert fact["entity_ref"] == ENTITY_REF
 
     for sha in (RI_SHA, NJ_SHA):
         result = json.loads(
