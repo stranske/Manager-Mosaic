@@ -16,28 +16,26 @@ from manager_mosaic.extract_folder import extract_folder
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
 _FUNDS_DIR = "funds"
+_EXTRACTION_FAILURES = {"error", "worker_crash", "timeout"}
 
 
 def _read_fee_facts(run_dir: Path) -> tuple[str | None, list[dict[str, Any]]]:
-    """Return ``(producer, fee facts)`` from ``run_dir / 'facts.json'``; empty when unreadable."""
+    """Read a producer's facts if it emitted a run folder."""
     facts_path = run_dir / "facts.json"
-    if not facts_path.is_file():
-        return None, []
     try:
         payload = json.loads(facts_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None, []
-    if not isinstance(payload, dict):
-        return None, []
-    facts = payload.get("facts")
-    if not isinstance(facts, list):
-        return None, []
-    producer = payload.get("producer")
-    fee_facts = [
-        fact
+    except FileNotFoundError:
+        if not run_dir.exists():
+            return None, []
+        raise
+    facts = payload.get("facts") if isinstance(payload, dict) else None
+    if not isinstance(facts, list) or any(
+        not isinstance(fact, dict) or not isinstance(fact.get("ontology_key"), str)
         for fact in facts
-        if isinstance(fact, dict) and fact.get("ontology_key") == _MANAGEMENT_FEE_KEY
-    ]
+    ):
+        raise ValueError("expected a facts array of objects with ontology keys")
+    producer = payload.get("producer")
+    fee_facts = [fact for fact in facts if fact["ontology_key"] == _MANAGEMENT_FEE_KEY]
     return (producer if isinstance(producer, str) else None), fee_facts
 
 
@@ -116,6 +114,10 @@ def _run_fund(
         "statements_not_shown": _statements_not_shown(statements),
         "page": None,
     }
+    if not statements:
+        _write_json(fund_dir / "summary.json", summary)
+        return summary, None
+
     error: dict[str, Any] | None = None
 
     import_code, import_stdout, import_last = _run_stage(
@@ -143,6 +145,7 @@ def _run_fund(
             ]
         )
         if render_code != 0:
+            page_path.unlink(missing_ok=True)
             error = {"stage": "render", "exit_code": render_code, "message": render_last}
         elif page_path.is_file():
             summary["page"] = page_path.relative_to(output_path).as_posix()
@@ -177,17 +180,37 @@ def run_manager(
 
     records = json.loads((output_path / "documents.json").read_text(encoding="utf-8"))
     funds: dict[str, dict[str, Any]] = {}
+    document_errors: list[dict[str, Any]] = []
+    documents_without_fee_facts: list[dict[str, Any]] = []
     for record in records:
         entity_ref = record["entity_ref"]
         fund = funds.get(entity_ref)
         if fund is None:
             fund_name, _, _ = resolve_fund(Path(record["paths"][0]), manager_path.name, fund_map)
-            fund = {"name": fund_name, "statements": []}
+            fund = {"name": fund_name, "statements": [], "has_document_errors": False}
             funds[entity_ref] = fund
+        document = {key: record[key] for key in ("sha256", "paths", "entity_ref")}
+        status = record["status"]
+        if status in _EXTRACTION_FAILURES:
+            document_errors.append({**document, "stage": "extract", "status": status})
+            fund["has_document_errors"] = True
+            continue
+        if status == "no_text_layer":
+            continue
+
         doc_dir = output_path / "documents" / record["sha256"]
+        errors_before = len(document_errors)
+        statements_before = len(fund["statements"])
         for sub in _PRODUCER_DIRS:
             run_dir = doc_dir / sub
-            producer, fee_facts = _read_fee_facts(run_dir)
+            try:
+                producer, fee_facts = _read_fee_facts(run_dir)
+            except (OSError, ValueError) as exc:
+                document_errors.append(
+                    {**document, "stage": "read_facts", "producer": sub, "message": str(exc)}
+                )
+                fund["has_document_errors"] = True
+                continue
             if not fee_facts:
                 continue
             first = fee_facts[0]
@@ -200,6 +223,8 @@ def run_manager(
                     "document_id": str(first.get("document_id", "")),
                 }
             )
+        if len(document_errors) == errors_before and len(fund["statements"]) == statements_before:
+            documents_without_fee_facts.append(document)
 
     pages_written = 0
     fund_errors: list[dict[str, Any]] = []
@@ -207,10 +232,10 @@ def run_manager(
     funds_with_fee_facts = 0
     for entity_ref in sorted(funds):
         fund = funds[entity_ref]
-        if not fund["statements"]:
+        if fund["statements"]:
+            funds_with_fee_facts += 1
+        elif not fund["has_document_errors"]:
             funds_without_fee_facts.append(fund["name"])
-            continue
-        funds_with_fee_facts += 1
         summary, error = _run_fund(
             fund_name=fund["name"],
             entity_ref=entity_ref,
@@ -241,6 +266,8 @@ def run_manager(
         "pages_written": pages_written,
         "fund_errors": fund_errors,
         "funds_without_fee_facts": funds_without_fee_facts,
+        "document_errors": document_errors,
+        "documents_without_fee_facts": documents_without_fee_facts,
     }
     _write_json(output_path / "run-summary.json", run_summary)
     return run_summary
@@ -288,9 +315,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "pages_written": summary["pages_written"],
         "fund_errors": len(summary["fund_errors"]),
         "funds_without_fee_facts": len(summary["funds_without_fee_facts"]),
+        "document_errors": len(summary["document_errors"]),
+        "documents_without_fee_facts": len(summary["documents_without_fee_facts"]),
     }
     print(json.dumps(counts, sort_keys=True))
-    return 1 if summary["fund_errors"] else 0
+    return 1 if summary["fund_errors"] or summary["document_errors"] else 0
 
 
 if __name__ == "__main__":

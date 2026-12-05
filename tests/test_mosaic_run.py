@@ -177,6 +177,130 @@ def test_empty_folder_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert "no pdf" in captured.err.lower()
 
 
+@pytest.fixture
+def completed_two_fund_run(
+    producers_installed: None, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> tuple[list[str], Path]:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26-alpha.pdf")
+    shutil.copy(NJ_PDF, manager_dir / "nj-doi-2025-01-23-beta.pdf")
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json", [("Alpha Fund", ["alpha"]), ("Beta Fund", ["beta"])]
+    )
+    out_dir = tmp_path / "run"
+    argv = [str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]
+    assert main(argv) == 0
+    assert _stdout_counts(capsys)["pages_written"] == 2
+    return argv, out_dir
+
+
+def test_corrupt_cached_facts_are_reported(
+    completed_two_fund_run: tuple[list[str], Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv, out_dir = completed_two_fund_run
+    (out_dir / "documents" / RI_SHA / "dl" / "facts.json").write_text("{", encoding="utf-8")
+
+    assert main(argv) == 1
+    assert _stdout_counts(capsys)["document_errors"] == 1
+    summary = json.loads((out_dir / "run-summary.json").read_text())
+    [error] = summary["document_errors"]
+    assert error["sha256"] == RI_SHA
+    assert error["stage"] == "read_facts"
+    assert error["producer"] == "dl"
+    assert summary["documents_without_fee_facts"] == []
+    assert summary["funds_without_fee_facts"] == []
+    assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
+
+
+@pytest.mark.parametrize("status", ["error", "timeout", "worker_crash"])
+def test_failed_extraction_is_reported_and_stale_facts_are_ignored(
+    status: str,
+    completed_two_fund_run: tuple[list[str], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv, out_dir = completed_two_fund_run
+    result_path = out_dir / "documents" / RI_SHA / "result.json"
+    result = json.loads(result_path.read_text())
+    result["status"] = status
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+
+    assert main(argv) == 1
+    counts = _stdout_counts(capsys)
+    assert counts["pages_written"] == 1
+    assert counts["document_errors"] == 1
+    summary = json.loads((out_dir / "run-summary.json").read_text())
+    [error] = summary["document_errors"]
+    assert error["sha256"] == RI_SHA
+    assert error["paths"] == ["memo-2025-02-26-alpha.pdf"]
+    assert error["stage"] == "extract"
+    assert error["status"] == status
+    assert summary["documents_without_fee_facts"] == []
+    assert summary["funds_without_fee_facts"] == []
+    assert not (out_dir / "funds" / "alpha_fund" / "alpha_fund.html").exists()
+    assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
+
+
+def test_no_fee_rerun_clears_previous_page_and_summary(
+    completed_two_fund_run: tuple[list[str], Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv, out_dir = completed_two_fund_run
+    (Path(argv[0]) / "memo-2025-02-26-alpha.pdf").write_bytes(
+        _text_pdf("Quarterly letter to investors. The portfolio was unchanged this quarter.")
+    )
+
+    assert main(argv) == 0
+    assert _stdout_counts(capsys)["pages_written"] == 1
+    fund_dir = out_dir / "funds" / "alpha_fund"
+    assert not (fund_dir / "alpha_fund.html").exists()
+    fund_summary = json.loads((fund_dir / "summary.json").read_text())
+    assert fund_summary["page"] is None
+    assert fund_summary["importer_counts"] is None
+    assert fund_summary["documents"] == []
+    summary = json.loads((out_dir / "run-summary.json").read_text())
+    assert len(summary["documents_without_fee_facts"]) == 1
+    assert summary["documents_without_fee_facts"][0]["paths"] == ["memo-2025-02-26-alpha.pdf"]
+    assert summary["funds_without_fee_facts"] == ["Alpha Fund"]
+
+
+@pytest.mark.parametrize(("exit_code", "message"), [(2, "render failed"), (0, "no page written")])
+def test_render_failure_for_one_fund_does_not_stop_the_next(
+    exit_code: int,
+    message: str,
+    completed_two_fund_run: tuple[list[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import manager_mosaic.run as run_module
+
+    argv, out_dir = completed_two_fund_run
+    run_stage = run_module._run_stage
+
+    def fail_alpha_render(command: list[str]) -> tuple[int, str, str]:
+        if "deliverable_render.cli.render_html" in command and command[-1] == "Alpha Fund":
+            page = Path(command[command.index("--out") + 1])
+            assert not page.exists()
+            if exit_code:
+                page.write_text("incomplete output", encoding="utf-8")
+            return exit_code, "", message if exit_code else ""
+        return run_stage(command)
+
+    monkeypatch.setattr(run_module, "_run_stage", fail_alpha_render)
+
+    assert main(argv) == 1
+    assert _stdout_counts(capsys)["pages_written"] == 1
+    fund_dir = out_dir / "funds" / "alpha_fund"
+    assert not (fund_dir / "alpha_fund.html").exists()
+    summary = json.loads((fund_dir / "summary.json").read_text())
+    assert summary["page"] is None
+    assert summary["error"] == {"stage": "render", "exit_code": exit_code, "message": message}
+    run_summary = json.loads((out_dir / "run-summary.json").read_text())
+    [error] = run_summary["fund_errors"]
+    assert error["fund"] == "Alpha Fund"
+    assert error["stage"] == "render"
+    assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
+
+
 def test_older_statement_of_a_producer_is_listed_as_not_shown(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -202,7 +326,13 @@ def test_older_statement_of_a_producer_is_listed_as_not_shown(
             payload = {"producer": "doc-lineage", "facts": [fact]}
             (run_dir / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
             records.append(
-                {"sha256": sha, "entity_ref": "fund:acme", "paths": [f"{sha}.pdf"], "as_of": as_of}
+                {
+                    "sha256": sha,
+                    "entity_ref": "fund:acme",
+                    "paths": [f"{sha}.pdf"],
+                    "as_of": as_of,
+                    "status": "ok",
+                }
             )
         (output_path / "documents.json").write_text(json.dumps(records), encoding="utf-8")
         return {"documents": len(records), "no_text_layer": 0}
