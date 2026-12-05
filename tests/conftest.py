@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import subprocess
 import sys
@@ -11,12 +12,21 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+_PRODUCER_MODULES = (
+    "deliverable_render.cli.render_html",
+    "doc_lineage.emit.reference_run",
+    "inv_man_intake.cli.ingest",
+)
+
+
+def _load_producer_modules() -> None:
+    for module in _PRODUCER_MODULES:
+        importlib.import_module(module)
+
 
 def _producers_ready() -> bool:
     try:
-        import deliverable_render.cli.render_html  # noqa: F401
-        import doc_lineage.emit.reference_run  # noqa: F401
-        import inv_man_intake.cli.ingest  # noqa: F401
+        _load_producer_modules()
     except ImportError:
         return False
     return True
@@ -30,14 +40,12 @@ def _ensure_producers_installed() -> None:
             [sys.executable, "-m", "pip", "install", "-r", "runner-requirements.txt"],
             cwd=REPO_ROOT,
         )
-        import deliverable_render.cli.render_html  # noqa: F401
-        import doc_lineage.emit.reference_run  # noqa: F401
-        import inv_man_intake.cli.ingest  # noqa: F401
+        _load_producer_modules()
 
         return
-    pytest.importorskip("doc_lineage.emit.reference_run")
-    pytest.importorskip("inv_man_intake.cli.ingest")
-    pytest.importorskip("deliverable_render.cli.render_html")
+    pytest.importorskip("doc_lineage")
+    pytest.importorskip("inv_man_intake")
+    pytest.importorskip("deliverable_render")
 
 
 @pytest.fixture(scope="session")
