@@ -74,6 +74,8 @@ def resolve_fund(
     relative_path: Path,
     manager_name: str,
     fund_map: dict[str, Any] | None,
+    *,
+    default_entity_ref: str | None = None,
 ) -> tuple[str, str, str]:
     """Return ``(fund_name, entity_ref, fund_basis)``."""
     rel_text = relative_path.as_posix().casefold()
@@ -91,7 +93,12 @@ def resolve_fund(
                     if isinstance(fragment, str) and fragment.casefold() in rel_text:
                         slug = fund_slug(fund_name)
                         return fund_name, f"fund:{slug}", "fund_map"
+    if default_entity_ref is not None:
+        return manager_name, default_entity_ref, "manager_folder"
     slug = fund_slug(manager_name)
+    if not slug:
+        suffix = hashlib.sha256(manager_name.encode("utf-8")).hexdigest()[:8]
+        slug = f"manager_{suffix}"
     return manager_name, f"fund:{slug}", "manager_folder"
 
 

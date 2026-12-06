@@ -1002,3 +1002,149 @@ def test_statements_skips_invalid_facts_and_rounds_stepped_values(tmp_path: Path
     assert error_rows[0]["producer"] == "imi"
     assert error_rows[0]["status"] == "error"
     assert "schema_version" in error_rows[0]["message"]
+
+
+def test_single_manager_output_equal_to_target_preserves_managers_subdir_and_rejects_documents_collision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager = tmp_path / "Manager"
+    (manager / "managers").mkdir(parents=True)
+    (manager / "memo-a.pdf").write_bytes(_text_pdf("Memo A"))
+    (manager / "managers" / "memo-b.pdf").write_bytes(_text_pdf("Memo B"))
+    _install_fake_worker(
+        monkeypatch,
+        {"memo-a.pdf": [0.015], "memo-b.pdf": [0.02]},
+    )
+
+    expected_line = (
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 2; "
+        "skipped without a text layer: 0"
+    )
+    assert main(["--scan", str(manager), "--output", str(manager)]) == 0
+    assert capsys.readouterr().out.splitlines() == [expected_line]
+
+    assert main(["--scan", str(manager), "--output", str(manager)]) == 0
+    assert capsys.readouterr().out.splitlines() == [expected_line]
+
+    detail = _read_csv(manager / "scan-detail.csv")
+    assert {row["paths"] for row in detail} == {
+        "memo-a.pdf",
+        str(Path("managers") / "memo-b.pdf"),
+    }
+
+    colliding = tmp_path / "Colliding"
+    (colliding / "documents").mkdir(parents=True)
+    (colliding / "memo-a.pdf").write_bytes(_text_pdf("Memo A"))
+    (colliding / "documents" / "memo-b.pdf").write_bytes(_text_pdf("Memo B"))
+    assert main(["--scan", str(colliding), "--output", str(colliding)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+
+
+def test_tree_scan_rejects_output_aliasing_existing_manager_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Root"
+    alpha = root / "Alpha"
+    beta = root / "Beta"
+    alpha.mkdir(parents=True)
+    beta.mkdir(parents=True)
+    (alpha / "alpha.pdf").write_bytes(_text_pdf("Alpha memo"))
+    (beta / "beta.pdf").write_bytes(_text_pdf("Beta memo"))
+    _install_fake_worker(monkeypatch, {"alpha.pdf": [0.015], "beta.pdf": [0.02]})
+
+    assert main(["--scan", "--tree", str(root), "--output", str(alpha)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+
+    existing_managers = root / "managers"
+    existing_managers.mkdir()
+    (existing_managers / "memo.pdf").write_bytes(_text_pdf("Existing managers folder"))
+    assert main(["--scan", "--tree", str(root), "--output", str(root)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+
+
+def test_tree_mode_keeps_same_slug_manager_folders_distinct(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    alpha_space = root / "Alpha Fund"
+    alpha_dash = root / "Alpha-Fund"
+    alpha_space.mkdir(parents=True)
+    alpha_dash.mkdir(parents=True)
+    (alpha_space / "a1-2025-01-01.pdf").write_bytes(_text_pdf("Alpha space 1"))
+    (alpha_space / "a2-2025-02-01.pdf").write_bytes(_text_pdf("Alpha space 2"))
+    (alpha_dash / "b1-2025-01-01.pdf").write_bytes(_text_pdf("Alpha dash 1"))
+    (alpha_dash / "b2-2025-02-01.pdf").write_bytes(_text_pdf("Alpha dash 2"))
+    _install_fake_worker(
+        monkeypatch,
+        {
+            "a1-2025-01-01.pdf": [0.015],
+            "a2-2025-02-01.pdf": [0.015],
+            "b1-2025-01-01.pdf": [0.02],
+            "b2-2025-02-01.pdf": [0.02],
+        },
+    )
+    out_dir = tmp_path / "tree-out"
+
+    exit_code = main(["--scan", "--tree", str(root), "--output", str(out_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 2; "
+        "of those disagreeing: 0; "
+        "PDFs scanned: 4; "
+        "skipped without a text layer: 0"
+    ]
+    detail_rows = _read_csv(out_dir / "scan-detail.csv")
+    entity_refs = {row["entity_ref"] for row in detail_rows}
+    assert len(entity_refs) == 2
+    assert all(ref.startswith("fund:alpha_fund_") for ref in entity_refs)
+
+
+def test_tree_error_merge_preserves_semicolon_in_manager_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    mgr_b = root / "B"
+    mgr_semi = root / "Z; A"
+    mgr_b.mkdir(parents=True)
+    mgr_semi.mkdir(parents=True)
+    shared = _text_pdf("Shared failing PDF")
+    (mgr_b / "memo.pdf").write_bytes(shared)
+    (mgr_semi / "memo.pdf").write_bytes(shared)
+    fund_map = _write_fund_map(tmp_path / "fund-map.json", [("Shared Fund", ["memo.pdf"])])
+
+    def failing_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del command, timeout_seconds
+        return 1, "boom\n", "boom"
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", failing_worker)
+    out_dir = tmp_path / "tree-errors"
+
+    exit_code = main(
+        ["--scan", "--tree", str(root), "--output", str(out_dir), "--fund-map", str(fund_map)]
+    )
+
+    assert exit_code == 0
+    capsys.readouterr()
+    error_rows = _read_csv(out_dir / "scan-errors.csv")
+    assert len(error_rows) == 1
+    assert error_rows[0]["status"] == "worker_crash"
+    assert error_rows[0]["message"] == "boom"
+    assert error_rows[0]["paths"] == f"{Path('B') / 'memo.pdf'}; {Path('Z; A') / 'memo.pdf'}"

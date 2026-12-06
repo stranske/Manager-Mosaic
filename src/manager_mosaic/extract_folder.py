@@ -23,6 +23,8 @@ from manager_mosaic.documents import (
 
 _DOCUMENTS_DIR = "documents"
 _RESULT_NAME = "result.json"
+_EXTRACT_OUTPUT_MARKER = ".mosaic-extract-output"
+_SCAN_OUTPUT_MARKER = ".mosaic-scan-output"
 
 
 def _write_result_json(path: Path, payload: dict[str, Any]) -> None:
@@ -108,21 +110,49 @@ def _run_worker(
     return completed.returncode, stderr, last_line
 
 
+def _is_generated_dir(path: Path) -> bool:
+    return (
+        (path / _EXTRACT_OUTPUT_MARKER).is_file()
+        or (path / _SCAN_OUTPUT_MARKER).is_file()
+        or (path / _DOCUMENTS_DIR / _EXTRACT_OUTPUT_MARKER).is_file()
+    )
+
+
+def _is_reusable_output_dir(path: Path) -> bool:
+    if not path.exists():
+        return True
+    if not path.is_dir():
+        return False
+    if _is_generated_dir(path):
+        return True
+    return not any(path.iterdir())
+
+
 def _excluded_roots(
     manager_path: Path,
     output_path: Path,
     exclude_dir: Path | None,
 ) -> tuple[Path, ...]:
-    targets = [output_path]
-    if exclude_dir is not None:
-        targets.append(exclude_dir.expanduser().resolve())
     excluded: list[Path] = []
-    for target in targets:
-        if target == manager_path:
-            excluded.append(target / _DOCUMENTS_DIR)
-            excluded.append(target / "managers")
-        elif target.is_relative_to(manager_path):
-            excluded.append(target)
+    if output_path == manager_path:
+        docs_dir = output_path / _DOCUMENTS_DIR
+        if docs_dir.exists():
+            if not _is_reusable_output_dir(docs_dir):
+                raise ValueError(
+                    f"output directory {output_path} collides with existing folder {docs_dir}"
+                )
+            excluded.append(docs_dir)
+    elif output_path.is_relative_to(manager_path):
+        if not _is_reusable_output_dir(output_path):
+            raise ValueError(
+                f"output directory collides with existing folder inside manager folder: {output_path}"
+            )
+        excluded.append(output_path)
+
+    if exclude_dir is not None:
+        resolved_exclude = exclude_dir.expanduser().resolve()
+        if resolved_exclude != manager_path and resolved_exclude.is_relative_to(manager_path):
+            excluded.append(resolved_exclude)
     return tuple(excluded)
 
 
@@ -134,6 +164,7 @@ def extract_folder(
     workers: int | None = None,
     timeout_seconds: int = 300,
     exclude_dir: Path | None = None,
+    default_entity_ref: str | None = None,
 ) -> dict[str, int]:
     manager_path = manager_dir.expanduser().resolve()
     output_path = out_dir.expanduser().resolve()
@@ -150,6 +181,9 @@ def extract_folder(
     output_path.mkdir(parents=True, exist_ok=True)
     documents_root = output_path / _DOCUMENTS_DIR
     documents_root.mkdir(parents=True, exist_ok=True)
+    (documents_root / _EXTRACT_OUTPUT_MARKER).write_text(
+        "mosaic-extract-output/v1\n", encoding="utf-8"
+    )
 
     manager_name = manager_path.name
     pool_size = workers if workers is not None else min(4, os.cpu_count() or 1)
@@ -160,7 +194,12 @@ def extract_folder(
     for sha256, paths in sorted(grouped.items()):
         first_path = paths[0]
         relative = first_path.relative_to(manager_path)
-        fund_name, entity_ref, fund_basis = resolve_fund(relative, manager_name, fund_map)
+        fund_name, entity_ref, fund_basis = resolve_fund(
+            relative,
+            manager_name,
+            fund_map,
+            default_entity_ref=default_entity_ref,
+        )
         as_of, as_of_basis = resolve_as_of(first_path, relative)
         doc_dir = documents_root / sha256
         doc_dir.mkdir(parents=True, exist_ok=True)
@@ -325,7 +364,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             workers=args.workers,
             timeout_seconds=args.timeout_seconds,
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 

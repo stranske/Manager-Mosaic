@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from manager_mosaic import scan
-from manager_mosaic.documents import load_fund_map, resolve_fund
+from manager_mosaic.documents import fund_slug, load_fund_map, resolve_fund
 from manager_mosaic.extract_folder import extract_folder
 
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
@@ -19,6 +20,8 @@ _PRODUCER_DIRS = ("dl", "imi")
 _FUNDS_DIR = "funds"
 _EXTRACTION_FAILURES = {"error", "worker_crash", "timeout"}
 _DEFAULT_SCAN_OUTPUT = Path("mosaic-scan-run")
+_SCAN_OUTPUT_MARKER = ".mosaic-scan-output"
+_EXTRACT_OUTPUT_MARKER = ".mosaic-extract-output"
 
 
 def _read_fee_facts(run_dir: Path) -> tuple[str | None, list[dict[str, Any]]]:
@@ -275,6 +278,48 @@ def run_manager(
     return run_summary
 
 
+def _is_generated_scan_dir(path: Path) -> bool:
+    return (
+        (path / _SCAN_OUTPUT_MARKER).is_file()
+        or (path / _EXTRACT_OUTPUT_MARKER).is_file()
+        or (path / "documents" / _EXTRACT_OUTPUT_MARKER).is_file()
+    )
+
+
+def _is_reusable_output_dir(path: Path) -> bool:
+    if not path.exists():
+        return True
+    if not path.is_dir():
+        return False
+    if _is_generated_scan_dir(path):
+        return True
+    return not any(path.iterdir())
+
+
+def _write_scan_marker(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / _SCAN_OUTPUT_MARKER).write_text("mosaic-scan-output/v1\n", encoding="utf-8")
+
+
+def _validate_scan_output(target_path: Path, output_path: Path, *, tree: bool) -> None:
+    if output_path.exists() and not output_path.is_dir():
+        raise ValueError(f"output path is not a directory: {output_path}")
+    if tree and (output_path / "managers") == target_path:
+        raise ValueError(f"output path {output_path} collides with scan target {target_path}")
+    if not tree and (output_path / "documents") == target_path:
+        raise ValueError(f"output path {output_path} collides with scan target {target_path}")
+    if output_path == target_path:
+        generated_subdir = output_path / ("managers" if tree else "documents")
+        if not _is_reusable_output_dir(generated_subdir):
+            raise ValueError(
+                f"output path {output_path} collides with existing folder {generated_subdir}"
+            )
+    elif output_path.is_relative_to(target_path) and not _is_reusable_output_dir(output_path):
+        raise ValueError(
+            f"output path collides with existing folder inside scan target: {output_path}"
+        )
+
+
 def _tree_manager_dirs(root: Path, *, exclude: Path | None = None) -> list[Path]:
     resolved_root = root.expanduser().resolve()
     excluded: set[Path] = set()
@@ -282,7 +327,9 @@ def _tree_manager_dirs(root: Path, *, exclude: Path | None = None) -> list[Path]
         resolved_exclude = exclude.expanduser().resolve()
         excluded.add(resolved_exclude)
         if resolved_exclude == resolved_root:
-            excluded.add(resolved_exclude / "managers")
+            managers_dir = resolved_exclude / "managers"
+            if managers_dir.exists() and _is_reusable_output_dir(managers_dir):
+                excluded.add(managers_dir)
     return sorted(
         entry
         for entry in root.iterdir()
@@ -294,8 +341,31 @@ def _tree_manager_dirs(root: Path, *, exclude: Path | None = None) -> list[Path]
     )
 
 
-def _split_paths(value: str) -> list[str]:
-    return [part for part in value.split("; ") if part]
+def _manager_default_entity_refs(manager_dirs: Sequence[Path]) -> dict[Path, str | None]:
+    """Return disambiguated fallback entity_refs for manager folders that share a slug."""
+    by_slug: dict[str, list[Path]] = {}
+    for manager_path in manager_dirs:
+        by_slug.setdefault(fund_slug(manager_path.name), []).append(manager_path)
+
+    used_refs: set[str] = {
+        f"fund:{slug}" for slug, paths in by_slug.items() if slug and len(paths) == 1
+    }
+    overrides: dict[Path, str | None] = {}
+    for slug, paths in by_slug.items():
+        if slug and len(paths) == 1:
+            overrides[paths[0]] = None
+            continue
+        prefix = slug if slug else "manager"
+        for manager_path in paths:
+            digest = hashlib.sha256(manager_path.name.encode("utf-8")).hexdigest()
+            width = 8
+            candidate = f"fund:{prefix}_{digest[:width]}"
+            while candidate in used_refs and width < len(digest):
+                width += 4
+                candidate = f"fund:{prefix}_{digest[:width]}"
+            used_refs.add(candidate)
+            overrides[manager_path] = candidate
+    return overrides
 
 
 def run_scan(
@@ -310,16 +380,20 @@ def run_scan(
     """Extract PDFs for one manager or a tree of manager folders and count fee disagreements."""
     target_path = target_dir.expanduser().resolve()
     output_path = out_dir.expanduser().resolve()
+    _validate_scan_output(target_path, output_path, tree=tree)
     if tree:
         manager_dirs = _tree_manager_dirs(target_path, exclude=output_path)
         if not manager_dirs:
             raise FileNotFoundError(f"no manager subfolders under {target_path}")
+        default_entity_refs = _manager_default_entity_refs(manager_dirs)
     else:
         manager_dirs = [target_path]
+        default_entity_refs = {target_path: None}
 
     merged_docs: dict[tuple[str, str], dict[str, Any]] = {}
     rows_by_key: dict[tuple[str, str, str], scan.StatementRow] = {}
     errors_by_key: dict[tuple[str, str, str, str, str], dict[str, str]] = {}
+    error_paths_by_key: dict[tuple[str, str, str, str, str], set[str]] = {}
 
     for manager_path in manager_dirs:
         manager_out = (output_path / "managers" / manager_path.name) if tree else output_path
@@ -331,13 +405,20 @@ def run_scan(
                 workers=workers,
                 timeout_seconds=timeout_seconds,
                 exclude_dir=output_path,
+                default_entity_ref=default_entity_refs[manager_path],
             )
         except FileNotFoundError:
             if tree:
                 continue
             raise
+        if output_path != target_path:
+            _write_scan_marker(output_path)
+        elif tree:
+            _write_scan_marker(output_path / "managers")
+
         raw_records = json.loads((manager_out / "documents.json").read_text(encoding="utf-8"))
         manager_records: list[dict[str, Any]] = []
+        manager_paths_by_doc: dict[tuple[str, str], list[str]] = {}
         for record in raw_records:
             sha = str(record["sha256"])
             entity_ref = str(record.get("entity_ref", ""))
@@ -346,11 +427,13 @@ def run_scan(
                 if tree
                 else list(record["paths"])
             )
-            normalized_record = {**record, "paths": sorted(set(rel_paths))}
+            sorted_paths = sorted(set(rel_paths))
+            normalized_record = {**record, "paths": sorted_paths}
             manager_records.append(normalized_record)
             doc_key = (entity_ref, sha)
+            manager_paths_by_doc[doc_key] = sorted_paths
             if doc_key in merged_docs:
-                combined_paths = sorted(set(merged_docs[doc_key]["paths"]) | set(rel_paths))
+                combined_paths = sorted(set(merged_docs[doc_key]["paths"]) | set(sorted_paths))
                 merged_docs[doc_key] = {**merged_docs[doc_key], "paths": combined_paths}
             else:
                 merged_docs[doc_key] = normalized_record
@@ -373,28 +456,33 @@ def run_scan(
                 err["status"],
                 err["message"],
             )
-            if err_key in errors_by_key:
-                existing_paths = set(_split_paths(errors_by_key[err_key]["paths"]))
-                incoming_paths = set(_split_paths(err["paths"]))
-                errors_by_key[err_key] = {
-                    **errors_by_key[err_key],
-                    "paths": "; ".join(sorted(existing_paths | incoming_paths)),
-                }
-            else:
-                errors_by_key[err_key] = err
+            doc_paths = manager_paths_by_doc.get((err["entity_ref"], err["document_sha256"]))
+            path_bucket = error_paths_by_key.setdefault(err_key, set())
+            if doc_paths is not None:
+                path_bucket.update(doc_paths)
+            elif err["paths"]:
+                path_bucket.add(err["paths"])
+            errors_by_key.setdefault(err_key, err)
 
     if not merged_docs:
         raise FileNotFoundError(f"no PDF files under {target_path}")
 
     documents = [merged_docs[key] for key in sorted(merged_docs)]
     output_path.mkdir(parents=True, exist_ok=True)
+    if output_path != target_path:
+        _write_scan_marker(output_path)
+    elif tree:
+        _write_scan_marker(output_path / "managers")
     (output_path / "documents.json").write_text(
         json.dumps(documents, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
 
     rows = [rows_by_key[key] for key in sorted(rows_by_key)]
-    errors = [errors_by_key[key] for key in sorted(errors_by_key)]
+    errors = [
+        {**errors_by_key[key], "paths": "; ".join(sorted(error_paths_by_key[key]))}
+        for key in sorted(errors_by_key)
+    ]
     no_text_layer = {
         str(doc["sha256"]) for doc in documents if doc.get("status") == "no_text_layer"
     }
@@ -475,6 +563,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         except FileNotFoundError as exc:
             print(str(exc), file=sys.stderr)
+            return 2
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
             return 2
 
         print(result["line"])
