@@ -138,6 +138,8 @@ def _document_shas(
 ) -> tuple[int, set[str] | None]:
     if isinstance(documents, bool):
         raise TypeError("documents must not be a bool")
+    if isinstance(documents, (str, bytes)):
+        raise TypeError("documents must not be a str or bytes")
     if isinstance(documents, int):
         if documents < 0:
             raise ValueError(f"documents count must be non-negative, got {documents}")
@@ -159,6 +161,8 @@ def _no_text_count(
 ) -> int:
     if isinstance(no_text_layer, bool):
         raise TypeError("no_text_layer must not be a bool")
+    if isinstance(no_text_layer, (str, bytes)):
+        raise TypeError("no_text_layer must not be a str or bytes")
     if isinstance(no_text_layer, int):
         if no_text_layer < 0 or no_text_layer > total_docs:
             raise ValueError(
@@ -173,6 +177,10 @@ def _no_text_count(
             shas.add(str(item))
     if doc_shas is not None:
         return len(shas & doc_shas)
+    if len(shas) > total_docs:
+        raise ValueError(
+            f"no_text_layer count ({len(shas)}) must be between 0 and documents ({total_docs})"
+        )
     return len(shas)
 
 

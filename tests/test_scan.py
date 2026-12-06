@@ -1420,3 +1420,168 @@ def test_scan_rejects_output_path_with_file_ancestor(
         captured = capsys.readouterr()
         assert captured.out == ""
         assert "not a directory" in captured.err.lower()
+
+
+def test_count_enforces_subset_invariant_and_rejects_invalid_types() -> None:
+    assert scan.count([], 1, 3) == (0, 0, 3, 1)
+    assert scan.count([], [{"sha256": "a" * 64}], [{"sha256": "a" * 64}, {"sha256": "b" * 64}]) == (
+        0,
+        0,
+        2,
+        1,
+    )
+    assert scan.count([], {"a" * 64}, 2) == (0, 0, 2, 1)
+
+    with pytest.raises(TypeError, match="bool"):
+        scan.count([], 0, True)
+    with pytest.raises(TypeError, match="bool"):
+        scan.count([], False, 1)
+    with pytest.raises(TypeError, match="str or bytes"):
+        scan.count([], 0, "abc")
+    with pytest.raises(TypeError, match="str or bytes"):
+        scan.count([], "abc", 3)
+    with pytest.raises(ValueError, match="non-negative"):
+        scan.count([], 0, -1)
+    with pytest.raises(ValueError, match="between 0 and documents"):
+        scan.count([], 3, 2)
+    with pytest.raises(ValueError, match="between 0 and documents"):
+        scan.count([], {"a" * 64, "b" * 64}, 1)
+
+
+def test_statements_handles_nested_root_missing_dir_corrupt_result_and_filtered_facts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert scan.statements(tmp_path / "does-not-exist") == []
+
+    run_root = tmp_path / "run-root"
+    docs_root = run_root / "documents"
+    pdf = tmp_path / "memo.pdf"
+    pdf.write_bytes(_text_pdf("Memo fee text"))
+    sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
+
+    # Corrupt result.json still allows reading valid producer facts.
+    doc_dir = docs_root / sha
+    doc_dir.mkdir(parents=True)
+    (doc_dir / "result.json").write_text("{not valid json", encoding="utf-8")
+    _write_valid_fact_set(
+        doc_dir / "dl",
+        pdf_path=pdf,
+        producer="stranske/Doc-Lineage",
+        entity_ref="fund:alpha",
+        as_of="2025-01-01",
+        values=[0.0175],
+    )
+    # Passing parent run_root resolves nested documents/ automatically.
+    rows = scan.statements(run_root)
+    assert len(rows) == 1
+    assert rows[0]["values"] == [0.0175]
+
+    # Producer marked with error status in result.json is skipped even if facts.json exists.
+    (doc_dir / "result.json").write_text(
+        json.dumps({"status": "ok", "producers": {"dl": {"status": "entity_ref_mismatch"}}}),
+        encoding="utf-8",
+    )
+    assert scan.statements(docs_root) == []
+
+    # Non-management-fee facts returned by load_fact_file are ignored.
+    (doc_dir / "result.json").write_text(
+        json.dumps({"status": "ok", "producers": {"dl": {"status": "ok"}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        scan,
+        "load_fact_file",
+        lambda _run_dir: [
+            {
+                "ontology_key": "fees.carried_interest_rate",
+                "entity_ref": "fund:alpha",
+                "document_id": f"document:{sha}",
+                "producer": "stranske/Doc-Lineage",
+                "value": 0.2,
+                "as_of": "2025-01-01",
+            },
+            {
+                "ontology_key": "fees.management_fee_rate",
+                "entity_ref": "fund:alpha",
+                "document_id": f"document:{sha}",
+                "producer": "stranske/Doc-Lineage",
+                "value": 0.015,
+                "as_of": "2025-01-01",
+            },
+        ],
+    )
+    filtered = scan.statements(docs_root)
+    assert len(filtered) == 1
+    assert filtered[0]["values"] == [0.015]
+
+
+def test_write_detail_directory_target_unmatched_rows_and_inline_error_metadata(
+    tmp_path: Path,
+) -> None:
+    out_dir = tmp_path / "detail-out"
+    known_sha = "a" * 64
+    extra_sha = "b" * 64
+    documents: list[dict[str, Any]] = [
+        {
+            "sha256": known_sha,
+            "entity_ref": "fund:alpha",
+            "paths": "alpha/memo.pdf",
+            "status": "error",
+            "producers": {
+                "dl": {"status": "error"},
+                "imi": "not-a-mapping",
+            },
+        },
+        {
+            "sha256": "c" * 64,
+            "entity_ref": "fund:beta",
+            "paths": 12345,
+            "status": "worker_crash",
+        },
+    ]
+    rows = [
+        {
+            "entity_ref": "fund:orphan",
+            "document_id": f"document:{extra_sha}",
+            "producer": "stranske/Doc-Lineage",
+            "values": [0.02],
+            "as_of": "2025-03-01",
+        }
+    ]
+
+    detail_path, errors_path = scan.write_detail(out_dir, rows, documents)
+
+    assert detail_path == out_dir / "scan-detail.csv"
+    assert errors_path == out_dir / "scan-errors.csv"
+    detail_rows = _read_csv(detail_path)
+    assert any(r["document_sha256"] == extra_sha and r["values"] == "[0.02]" for r in detail_rows)
+    error_rows = _read_csv(errors_path)
+    by_sha = {r["document_sha256"]: r for r in error_rows}
+    assert by_sha[known_sha]["producer"] == "dl"
+    assert by_sha[known_sha]["message"] == "error"
+    assert by_sha[known_sha]["paths"] == "alpha/memo.pdf"
+    assert by_sha["c" * 64]["status"] == "worker_crash"
+    assert by_sha["c" * 64]["message"] == "worker_crash"
+    assert by_sha["c" * 64]["paths"] == ""
+
+
+def test_scan_rejects_invalid_fund_map_and_documents_ancestor_collision(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "out" / "documents" / "Manager"
+    manager_dir.mkdir(parents=True)
+    (manager_dir / "memo.pdf").write_bytes(_text_pdf("Memo text"))
+
+    bad_map = tmp_path / "bad-fund-map.json"
+    bad_map.write_text("{invalid", encoding="utf-8")
+    assert main(["--scan", str(manager_dir), "--fund-map", str(bad_map)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "invalid fund map" in captured.err.lower()
+
+    assert main(["--scan", str(manager_dir), "--output", str(tmp_path / "out")]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
