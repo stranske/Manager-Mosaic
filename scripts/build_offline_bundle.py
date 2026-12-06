@@ -12,7 +12,10 @@ package installed beside it, plus INSTALL.txt), and prints one line per zip.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import io
+import os
 import platform
 import re
 import shutil
@@ -80,6 +83,90 @@ def first_failing_package(output: str) -> str:
     return "unknown"
 
 
+_DIRECT_URL_REQUIRES = re.compile(
+    r"^Requires-Dist:\s*(?P<name>[A-Za-z0-9][A-Za-z0-9_.\-]*)(?P<extras>\[[^\]]*\])?"
+    r"\s*@\s*\S+(?P<rest>.*)$"
+)
+
+
+def normalize_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def offline_metadata(text: str, versions: dict[str, str]) -> tuple[str, list[str]]:
+    """Pin each ``name @ <url>`` Requires-Dist to the wheelhouse's version of ``name``.
+
+    pip follows a direct URL in a wheel's metadata instead of using ``--find-links``, so a
+    wheel that keeps one needs Git and the network to install. Returns the new metadata
+    text and one ``old -> new`` line per rewritten requirement; names with no wheel in
+    ``versions`` are left unchanged.
+    """
+    changes: list[str] = []
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        match = _DIRECT_URL_REQUIRES.match(line.rstrip("\r"))
+        if not match:
+            continue
+        version = versions.get(normalize_name(match["name"]))
+        if version is None:
+            continue
+        new = f"Requires-Dist: {match['name']}{match['extras'] or ''}=={version}{match['rest']}"
+        changes.append(f"{line.rstrip()} -> {new}")
+        lines[index] = new + ("\r" if line.endswith("\r") else "")
+    return "\n".join(lines), changes
+
+
+def _record_hash(data: bytes) -> str:
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return f"sha256={digest.decode('ascii')}"
+
+
+def make_wheels_offline(wheelhouse: Path) -> list[str]:
+    """Rewrite direct-URL dependencies in every wheel of ``wheelhouse``; return the changes."""
+    wheels = sorted(wheelhouse.glob("*.whl"))
+    versions = {normalize_name(w.name.split("-")[0]): w.name.split("-")[1] for w in wheels}
+    provenance: list[str] = []
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as archive:
+            items = [(info, archive.read(info)) for info in archive.infolist()]
+        metadata_name = next(
+            (
+                i.filename
+                for i, _ in items
+                if re.fullmatch(r"[^/]+\.dist-info/METADATA", i.filename)
+            ),
+            None,
+        )
+        if metadata_name is None:
+            continue
+        old = {i.filename: d for i, d in items}[metadata_name]
+        new_text, changes = offline_metadata(old.decode("utf-8"), versions)
+        if not changes:
+            continue
+        new = new_text.encode("utf-8")
+        record_name = metadata_name.rsplit("/", 1)[0] + "/RECORD"
+        rewritten: list[tuple[zipfile.ZipInfo, bytes]] = []
+        for info, data in items:
+            if info.filename == metadata_name:
+                data = new
+            elif info.filename == record_name:
+                record = [
+                    f"{metadata_name},{_record_hash(new)},{len(new)}"
+                    if row.split(",", 1)[0] == metadata_name
+                    else row
+                    for row in data.decode("utf-8").splitlines()
+                ]
+                data = ("\n".join(record) + "\n").encode("utf-8")
+            rewritten.append((info, data))
+        tmp = wheel.with_suffix(".tmp")
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for info, data in rewritten:
+                archive.writestr(info, data)
+        tmp.replace(wheel)
+        provenance.extend(f"{wheel.name}: {change}" for change in changes)
+    return provenance
+
+
 def _zip_dir(zip_path: Path, entries: list[tuple[Path, str]]) -> None:
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for source, arcname in entries:
@@ -91,6 +178,20 @@ def _zip_dir(zip_path: Path, entries: list[tuple[Path, str]]) -> None:
                 archive.write(source, arcname)
 
 
+def pip_env(base: dict[str, str] | None = None) -> dict[str, str]:
+    """Return ``base`` with ``core.longpaths=true`` added for the Git clones pip runs.
+
+    The Workflows repository holds paths past Windows' 260-character limit, so pip's clone
+    of ``stranske-pdf-extract`` under the temp folder fails without it.
+    """
+    env = dict(os.environ if base is None else base)
+    count = int(env.get("GIT_CONFIG_COUNT", "0") or "0")
+    env[f"GIT_CONFIG_KEY_{count}"] = "core.longpaths"
+    env[f"GIT_CONFIG_VALUE_{count}"] = "true"
+    env["GIT_CONFIG_COUNT"] = str(count + 1)
+    return env
+
+
 def _run_pip(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "pip", *args],
@@ -98,6 +199,7 @@ def _run_pip(args: list[str]) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         check=False,
+        env=pip_env(),
     )
 
 
@@ -118,6 +220,8 @@ def build(out_dir: Path) -> int:
     tag = python_tag()
     out_dir.mkdir(parents=True, exist_ok=True)
     wheelhouse = out_dir / "wheelhouse"
+    if wheelhouse.exists():
+        shutil.rmtree(wheelhouse)
 
     completed = _run_pip(
         ["wheel", ".", "-r", str(RUNNER_REQUIREMENTS), "--wheel-dir", str(wheelhouse)]
@@ -125,6 +229,13 @@ def build(out_dir: Path) -> int:
     if completed.returncode != 0:
         _report_pip_failure("pip wheel", completed)
         return 1
+    provenance = make_wheels_offline(wheelhouse)
+    if provenance:
+        (wheelhouse / "PROVENANCE.txt").write_text(
+            "Direct-URL requirements pinned to the wheel built from that URL:\n"
+            + "".join(f"{line}\n" for line in provenance),
+            encoding="utf-8",
+        )
 
     install_txt = out_dir / "INSTALL.txt"
     install_txt.write_text(

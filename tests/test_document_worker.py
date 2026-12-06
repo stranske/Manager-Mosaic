@@ -63,7 +63,7 @@ def _install_producer_stubs(
     monkeypatch.setitem(sys.modules, "inv_man_intake", pkg_inv)
     monkeypatch.setitem(sys.modules, "inv_man_intake.cli", pkg_cli)
     monkeypatch.setitem(sys.modules, "inv_man_intake.cli.ingest", imi_cli)
-    threshold = REPO_ROOT / "runner_support" / "extraction_thresholds.yaml"
+    threshold = REPO_ROOT / "src" / "manager_mosaic" / "extraction_thresholds.yaml"
     monkeypatch.setattr(document_worker, "_imi_threshold_config", lambda: threshold)
 
 

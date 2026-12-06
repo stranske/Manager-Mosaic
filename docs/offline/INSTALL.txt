@@ -66,6 +66,9 @@ Unzip mosaic-offline-{python_tag}-win_amd64.zip into <unzipped>.
    For step 4, <mosaic python> is PY, and the environment variable PYTHONPATH must be set
    to <folder>\mosaic-lib in the same Command Prompt window before the command
    (in Command Prompt: set PYTHONPATH=<folder>\mosaic-lib).
+   Route B does not work for an interpreter that has a file named python3XY._pth (for
+   example python313._pth) in the same folder as its python.exe: that interpreter ignores
+   PYTHONPATH. For such an interpreter use Route A, or Route P, which needs no interpreter.
 
 4. Run one scan of one manager folder:
 

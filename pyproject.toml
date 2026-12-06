@@ -48,7 +48,7 @@ mosaic-run = "manager_mosaic.run:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-manager_mosaic = ["schemas/*.json", "fact_key_registry.json"]
+manager_mosaic = ["schemas/*.json", "fact_key_registry.json", "extraction_thresholds.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -56,10 +56,24 @@ startxref
 """
 
 
-def smoke_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Return the environment for every smoke command: pip may not reach an index."""
+# A proxy on the discard port refuses every connection pip and Git try to make.
+DEAD_PROXY = "http://127.0.0.1:9"
+
+
+def smoke_env(cache_dir: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Return the environment for every smoke command: no index, no network, fresh cache.
+
+    ``PIP_NO_INDEX`` alone still lets pip clone a direct Git URL, so HTTP(S) goes to a dead
+    proxy, Git may use only ``file://``, and pip starts from an empty cache.
+    """
     env = dict(os.environ)
     env["PIP_NO_INDEX"] = "1"
+    env["PIP_CACHE_DIR"] = str(cache_dir)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy"):
+        env[name] = DEAD_PROXY
+    env.pop("NO_PROXY", None)
+    env.pop("no_proxy", None)
+    env["GIT_ALLOW_PROTOCOL"] = "file"
     if extra:
         env.update(extra)
     return env
@@ -158,7 +172,7 @@ def run_smoke(bundle: Path, portable: Path) -> dict[str, str]:
 
         work = root / "route-a"
         wheelhouse = _unzip(bundle, work / "unzipped") / "wheelhouse"
-        env = smoke_env()
+        env = smoke_env(root / "pip-cache-a")
         commands = route_a_commands(sys.executable, work / "mosaic-env", wheelhouse)
         for command in commands:
             _run(command, env)
@@ -168,13 +182,14 @@ def run_smoke(bundle: Path, portable: Path) -> dict[str, str]:
         wheelhouse = _unzip(bundle, work / "unzipped") / "wheelhouse"
         lib_dir = work / "mosaic-lib"
         for command in route_b_commands(sys.executable, lib_dir, wheelhouse):
-            _run(command, smoke_env())
-        results["B"] = _scan(sys.executable, work, inputs, smoke_env({"PYTHONPATH": str(lib_dir)}))
+            _run(command, smoke_env(root / "pip-cache-b"))
+        env = smoke_env(root / "pip-cache-b", {"PYTHONPATH": str(lib_dir)})
+        results["B"] = _scan(sys.executable, work, inputs, env)
 
         work = root / "route-p"
         unzipped = _unzip(portable, work / "unzipped")
         portable_python = unzipped / "portable" / "python" / "python.exe"
-        results["P"] = _scan(str(portable_python), work, inputs, smoke_env())
+        results["P"] = _scan(str(portable_python), work, inputs, smoke_env(root / "pip-cache-p"))
     return results
 
 
