@@ -13,7 +13,7 @@ import pytest
 
 from manager_mosaic import extract_folder as extract_folder_module
 from manager_mosaic import scan
-from manager_mosaic.documents import WORKER_VERSION
+from manager_mosaic.documents import WORKER_VERSION, group_by_content
 from manager_mosaic.run import main
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +87,7 @@ def _write_valid_fact_set(
     entity_ref: str,
     as_of: str,
     values: list[float],
+    reverse_fact_order: bool = False,
 ) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     source_dir = run_dir / "source"
@@ -121,6 +122,9 @@ def _write_valid_fact_set(
             fact["step"] = idx
             fact["step_label"] = f"step {idx}"
         facts.append(fact)
+
+    if reverse_fact_order:
+        facts.reverse()
 
     payload = {
         "schema_version": "fact-set/v1",
@@ -960,7 +964,10 @@ def test_statements_skips_invalid_facts_and_rounds_stepped_values(tmp_path: Path
         entity_ref="fund:alpha",
         as_of="2025-01-01",
         values=[0.01750000004, 0.01250000006],
+        reverse_fact_order=True,
     )
+    written_dl = json.loads((docs_dir / sha / "dl" / "facts.json").read_text(encoding="utf-8"))
+    assert [fact["step"] for fact in written_dl["facts"]] == [1, 0]
     bad_dir = docs_dir / sha / "imi"
     bad_dir.mkdir(parents=True)
     (bad_dir / "facts.json").write_text(json.dumps({"schema_version": "bad"}), encoding="utf-8")
@@ -1714,3 +1721,289 @@ def test_repeat_scan_into_same_output_ignores_removed_pdf_statements(
     ]
     detail_rows = _read_csv(out_dir / "scan-detail.csv")
     assert all(row["document_sha256"] != sha_b for row in detail_rows)
+
+
+def test_worker_version_3_invalidates_stale_v2_imi_mismatch_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert WORKER_VERSION == "3"
+    manager_dir = tmp_path / "Alpha Fund"
+    manager_dir.mkdir()
+    pdf_path = manager_dir / "memo-2025-01-01.pdf"
+    pdf_path.write_bytes(_text_pdf("Alpha Fund memo"))
+    sha = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+
+    out_dir = tmp_path / "out"
+    doc_dir = out_dir / "documents" / sha
+    doc_dir.mkdir(parents=True)
+    stale_result = {
+        "sha256": sha,
+        "entity_ref": "fund:alpha_fund",
+        "as_of": "2025-01-01",
+        "as_of_basis": "filename",
+        "status": "ok",
+        "worker_version": "2",
+        "producers": {
+            "dl": {"status": "ok", "fact_count": 1, "message": None},
+            "imi": {"status": "entity_ref_mismatch", "fact_count": 1, "message": None},
+        },
+    }
+    extract_folder_module._write_result_json(doc_dir / "result.json", stale_result)
+
+    recomputed: list[str] = []
+
+    def fake_run_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        recomputed.append(command[command.index("--entity-ref") + 1])
+        _write_valid_fact_set(
+            doc_dir / "dl",
+            pdf_path=pdf_path,
+            producer="stranske/Doc-Lineage",
+            entity_ref="fund:alpha_fund",
+            as_of="2025-01-01",
+            values=[0.015],
+        )
+        _write_valid_fact_set(
+            doc_dir / "imi",
+            pdf_path=pdf_path,
+            producer="stranske/Inv-Man-Intake",
+            entity_ref="fund:alpha_fund",
+            as_of="2025-01-01",
+            values=[0.015],
+        )
+        extract_folder_module._write_result_json(
+            doc_dir / "result.json",
+            {
+                "sha256": sha,
+                "entity_ref": "fund:alpha_fund",
+                "as_of": "2025-01-01",
+                "as_of_basis": "filename",
+                "status": "ok",
+                "worker_version": WORKER_VERSION,
+                "producers": {
+                    "dl": {"status": "ok", "fact_count": 1, "message": None},
+                    "imi": {"status": "ok", "fact_count": 1, "message": None},
+                },
+            },
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    counts = extract_folder_module.extract_folder(manager_dir, out_dir)
+    assert recomputed == ["fund:alpha_fund"]
+    assert counts["documents"] == 1
+    refreshed = json.loads((doc_dir / "result.json").read_text(encoding="utf-8"))
+    assert refreshed["worker_version"] == "3"
+    assert refreshed["producers"]["imi"]["status"] == "ok"
+
+
+@pytest.mark.parametrize("filename", ["documents.json", "scan-detail.csv", "scan-errors.csv"])
+def test_inplace_scan_protects_unowned_and_modified_root_report_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    filename: str,
+) -> None:
+    worker_calls: list[str] = []
+
+    def tracking_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        worker_calls.append(command[command.index("--pdf") + 1])
+        pdf_path = Path(command[command.index("--pdf") + 1])
+        doc_dir = Path(command[command.index("--out") + 1])
+        entity_ref = command[command.index("--entity-ref") + 1]
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        sha = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+        _write_valid_fact_set(
+            doc_dir / "dl",
+            pdf_path=pdf_path,
+            producer="stranske/Doc-Lineage",
+            entity_ref=entity_ref,
+            as_of=as_of,
+            values=[0.015],
+        )
+        extract_folder_module._write_result_json(
+            doc_dir / "result.json",
+            {
+                "sha256": sha,
+                "entity_ref": entity_ref,
+                "as_of": as_of,
+                "as_of_basis": as_of_basis,
+                "status": "ok",
+                "worker_version": WORKER_VERSION,
+                "producers": {"dl": {"status": "ok", "fact_count": 1, "message": None}},
+            },
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", tracking_worker)
+
+    # Single-manager in-place scan rejects pre-existing unowned root file before extraction.
+    blocked = tmp_path / "Blocked"
+    blocked.mkdir()
+    (blocked / "memo.pdf").write_bytes(_text_pdf("Memo"))
+    (blocked / filename).write_text("user-owned data\n", encoding="utf-8")
+    assert main(["--scan", str(blocked), "--output", str(blocked)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+    assert (blocked / filename).read_text(encoding="utf-8") == "user-owned data\n"
+    assert not (blocked / "documents").exists()
+    assert worker_calls == []
+
+    # Tree in-place scan also rejects pre-existing unowned root file before extraction.
+    tree_blocked = tmp_path / "TreeBlocked"
+    (tree_blocked / "Alpha").mkdir(parents=True)
+    (tree_blocked / "Alpha" / "memo.pdf").write_bytes(_text_pdf("Tree memo"))
+    (tree_blocked / filename).write_text("tree-user-data\n", encoding="utf-8")
+    assert main(["--scan", "--tree", str(tree_blocked), "--output", str(tree_blocked)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+    assert (tree_blocked / filename).read_text(encoding="utf-8") == "tree-user-data\n"
+    assert not (tree_blocked / "managers").exists()
+    assert worker_calls == []
+
+    # Clean in-place scan succeeds, reruns cleanly, and rejects subsequent external edits.
+    clean = tmp_path / "Clean"
+    clean.mkdir()
+    (clean / "memo.pdf").write_bytes(_text_pdf("Clean memo"))
+    assert main(["--scan", str(clean), "--output", str(clean)]) == 0
+    capsys.readouterr()
+    assert main(["--scan", str(clean), "--output", str(clean)]) == 0
+    capsys.readouterr()
+
+    (clean / filename).write_text("edited by user\n", encoding="utf-8")
+    assert main(["--scan", str(clean), "--output", str(clean)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+    assert (clean / filename).read_text(encoding="utf-8") == "edited by user\n"
+
+    # Non-file destination (directory) at root report path is also rejected before extraction.
+    dir_blocked = tmp_path / "DirBlocked"
+    dir_blocked.mkdir()
+    (dir_blocked / "memo.pdf").write_bytes(_text_pdf("Dir memo"))
+    (dir_blocked / filename).mkdir()
+    assert main(["--scan", str(dir_blocked), "--output", str(dir_blocked)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a regular file" in captured.err.lower()
+
+
+def test_tree_scan_rejects_unowned_external_managers_workspace_and_per_manager_dirs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    corpus = tmp_path / "Corpus"
+    (corpus / "Alpha").mkdir(parents=True)
+    (corpus / "Beta").mkdir(parents=True)
+    (corpus / "Alpha" / "alpha.pdf").write_bytes(_text_pdf("Alpha memo"))
+    (corpus / "Beta" / "beta.pdf").write_bytes(_text_pdf("Beta memo"))
+    _install_fake_worker(monkeypatch, {"alpha.pdf": [0.015], "beta.pdf": [0.02]})
+
+    # External --output /export with unowned managers/Alpha/documents.json must be rejected.
+    export_unowned = tmp_path / "export-unowned"
+    (export_unowned / "managers" / "Alpha").mkdir(parents=True)
+    alpha_manifest = export_unowned / "managers" / "Alpha" / "documents.json"
+    alpha_manifest.write_text('{"other_workflow": true}\n', encoding="utf-8")
+
+    assert main(["--scan", "--tree", str(corpus), "--output", str(export_unowned)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+    assert alpha_manifest.read_text(encoding="utf-8") == '{"other_workflow": true}\n'
+    assert not (export_unowned / "managers" / "Beta").exists()
+    assert not (export_unowned / "documents.json").exists()
+
+    # Verified prior tree workspace remains reusable.
+    export_owned = tmp_path / "export-owned"
+    assert main(["--scan", "--tree", str(corpus), "--output", str(export_owned)]) == 0
+    capsys.readouterr()
+    assert main(["--scan", "--tree", str(corpus), "--output", str(export_owned)]) == 0
+    capsys.readouterr()
+
+    # Even when managers/ itself is marked, an unowned per-manager subdir stops the whole scan
+    # before dispatching extraction for earlier managers.
+    export_partial = tmp_path / "export-partial"
+    (export_partial / "managers" / "Beta").mkdir(parents=True)
+    (export_partial / "managers" / ".mosaic-scan-output").write_text(
+        "mosaic-scan-output/v1\n", encoding="utf-8"
+    )
+    beta_manifest = export_partial / "managers" / "Beta" / "documents.json"
+    beta_manifest.write_text('{"other_workflow": "beta"}\n', encoding="utf-8")
+
+    assert main(["--scan", "--tree", str(corpus), "--output", str(export_partial)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+    assert beta_manifest.read_text(encoding="utf-8") == '{"other_workflow": "beta"}\n'
+    assert not (export_partial / "managers" / "Alpha").exists()
+
+    # Unowned manager/documents directory or non-file manager documents.json is also rejected.
+    (export_partial / "managers" / "Beta" / ".mosaic-extract-output").write_text(
+        "mosaic-extract-output/v1\n", encoding="utf-8"
+    )
+    (export_partial / "managers" / "Beta" / "documents").mkdir()
+    (export_partial / "managers" / "Beta" / "documents" / "keep.txt").write_text(
+        "keep", encoding="utf-8"
+    )
+    assert main(["--scan", "--tree", str(corpus), "--output", str(export_partial)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+    assert not (export_partial / "managers" / "Alpha").exists()
+
+    beta_manifest.unlink()
+    beta_manifest.mkdir()
+    assert main(["--scan", "--tree", str(corpus), "--output", str(export_partial)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a regular file" in captured.err.lower()
+
+
+def test_tree_scan_does_not_silently_skip_manager_on_missing_pdf_during_hashing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    (root / "Alpha").mkdir(parents=True)
+    (root / "Beta").mkdir(parents=True)
+    (root / "Empty").mkdir(parents=True)
+    vanishing_pdf = root / "Alpha" / "vanish.pdf"
+    vanishing_pdf.write_bytes(_text_pdf("Alpha vanishing"))
+    (root / "Alpha" / "stay.pdf").write_bytes(_text_pdf("Alpha staying"))
+    (root / "Beta" / "beta.pdf").write_bytes(_text_pdf("Beta memo"))
+    _install_fake_worker(
+        monkeypatch,
+        {"vanish.pdf": [0.015], "stay.pdf": [0.02], "beta.pdf": [0.01]},
+    )
+
+    # First verify an empty manager folder is still skipped cleanly when all PDFs are readable.
+    ok_out = tmp_path / "ok-out"
+    assert main(["--scan", "--tree", str(root), "--output", str(ok_out)]) == 0
+    ok_captured = capsys.readouterr()
+    assert ok_captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 3; "
+        "skipped without a text layer: 0"
+    ]
+
+    # Now remove vanishing_pdf after discovery and before hashing: tree mode must fail with a
+    # diagnostic instead of silently skipping Alpha and printing an undercounted result.
+    def unlink_before_hashing(paths: list[Path]) -> dict[str, list[Path]]:
+        if vanishing_pdf in paths:
+            vanishing_pdf.unlink()
+        return group_by_content(paths)
+
+    monkeypatch.setattr(extract_folder_module, "group_by_content", unlink_before_hashing)
+    fail_out = tmp_path / "fail-out"
+    assert main(["--scan", "--tree", str(root), "--output", str(fail_out)]) == 2
+    fail_captured = capsys.readouterr()
+    assert fail_captured.out == ""
+    assert "vanish.pdf" in fail_captured.err

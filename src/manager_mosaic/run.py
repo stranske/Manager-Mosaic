@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from manager_mosaic import scan
-from manager_mosaic.documents import fund_slug, load_fund_map, resolve_fund
-from manager_mosaic.extract_folder import extract_folder
+from manager_mosaic.documents import fund_slug, load_fund_map, resolve_fund, sha256_file
+from manager_mosaic.extract_folder import _NoPdfsFoundError, extract_folder
 
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
@@ -22,6 +22,13 @@ _EXTRACTION_FAILURES = {"error", "worker_crash", "timeout"}
 _DEFAULT_SCAN_OUTPUT = Path("mosaic-scan-run")
 _SCAN_OUTPUT_MARKER = ".mosaic-scan-output"
 _EXTRACT_OUTPUT_MARKER = ".mosaic-extract-output"
+_SCAN_ROOT_MANIFEST = ".mosaic-scan-outputs.json"
+_EXTRACT_ROOT_MANIFEST = ".mosaic-extract-outputs.json"
+_SCAN_ROOT_OUTPUT_FILES: tuple[str, ...] = (
+    "documents.json",
+    "scan-detail.csv",
+    "scan-errors.csv",
+)
 
 
 def _read_fee_facts(run_dir: Path) -> tuple[str | None, list[dict[str, Any]]]:
@@ -283,6 +290,8 @@ def _is_generated_scan_dir(path: Path) -> bool:
 
 
 def _is_reusable_output_dir(path: Path) -> bool:
+    if path.is_symlink():
+        return False
     if not path.exists():
         return True
     if not path.is_dir():
@@ -297,7 +306,76 @@ def _write_scan_marker(path: Path) -> None:
     (path / _SCAN_OUTPUT_MARKER).write_text("mosaic-scan-output/v1\n", encoding="utf-8")
 
 
-def _validate_scan_output(target_path: Path, output_path: Path, *, tree: bool) -> None:
+def _read_manifest_digests(manifest_path: Path) -> dict[str, str]:
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        return {}
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(payload, dict) or payload.get("version") != 1:
+        return {}
+    files = payload.get("files")
+    if not isinstance(files, dict):
+        return {}
+    return {
+        name: digest
+        for name, digest in files.items()
+        if isinstance(name, str) and isinstance(digest, str)
+    }
+
+
+def _read_owned_root_outputs(generated_subdir: Path) -> dict[str, str]:
+    """Return recorded SHA-256 digests for root report files owned by Mosaic."""
+    if (
+        generated_subdir.is_symlink()
+        or not generated_subdir.is_dir()
+        or not _is_generated_scan_dir(generated_subdir)
+    ):
+        return {}
+    recorded: dict[str, str] = {}
+    extract_digests = _read_manifest_digests(generated_subdir / _EXTRACT_ROOT_MANIFEST)
+    if "documents.json" in extract_digests:
+        recorded["documents.json"] = extract_digests["documents.json"]
+    scan_digests = _read_manifest_digests(generated_subdir / _SCAN_ROOT_MANIFEST)
+    for name in _SCAN_ROOT_OUTPUT_FILES:
+        if name in scan_digests:
+            recorded[name] = scan_digests[name]
+    return recorded
+
+
+def _write_owned_root_outputs(generated_subdir: Path, output_path: Path) -> None:
+    """Record SHA-256 digests of root report files written by ``run_scan``."""
+    generated_subdir.mkdir(parents=True, exist_ok=True)
+    recorded: dict[str, str] = {}
+    for name in _SCAN_ROOT_OUTPUT_FILES:
+        dest = output_path / name
+        if dest.is_file() and not dest.is_symlink():
+            recorded[name] = sha256_file(dest)
+    (generated_subdir / _SCAN_ROOT_MANIFEST).write_text(
+        json.dumps({"version": 1, "files": recorded}, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _validate_root_output_files(output_path: Path, generated_subdir: Path) -> None:
+    """Reject overwriting unowned or non-file destinations for scan root reports."""
+    output_owned = _is_generated_scan_dir(output_path)
+    owned_hashes = {} if output_owned else _read_owned_root_outputs(generated_subdir)
+    for name in _SCAN_ROOT_OUTPUT_FILES:
+        dest = output_path / name
+        if not dest.exists() and not dest.is_symlink():
+            continue
+        if dest.is_symlink() or not dest.is_file():
+            raise ValueError(f"output file path is not a regular file: {dest}")
+        if output_owned:
+            continue
+        expected_hash = owned_hashes.get(name)
+        if expected_hash is None or sha256_file(dest) != expected_hash:
+            raise ValueError(f"output path {output_path} collides with existing file {dest}")
+
+
+def _validate_scan_output_base(target_path: Path, output_path: Path, *, tree: bool) -> None:
     if output_path.exists() and not output_path.is_dir():
         raise ValueError(f"output path is not a directory: {output_path}")
     for ancestor in output_path.parents:
@@ -306,21 +384,61 @@ def _validate_scan_output(target_path: Path, output_path: Path, *, tree: bool) -
                 raise ValueError(f"output path ancestor is not a directory: {ancestor}")
             break
     generated_subdir = output_path / ("managers" if tree else "documents")
-    if generated_subdir.exists() and not generated_subdir.is_dir():
+    if generated_subdir.is_symlink() or (
+        generated_subdir.exists() and not generated_subdir.is_dir()
+    ):
         raise ValueError(f"output path subdirectory is not a directory: {generated_subdir}")
     if tree and target_path.is_relative_to(output_path / "managers"):
         raise ValueError(f"output path {output_path} collides with scan target {target_path}")
     if not tree and target_path.is_relative_to(output_path / "documents"):
         raise ValueError(f"output path {output_path} collides with scan target {target_path}")
-    if output_path == target_path:
-        if not _is_reusable_output_dir(generated_subdir):
-            raise ValueError(
-                f"output path {output_path} collides with existing folder {generated_subdir}"
-            )
-    elif output_path.is_relative_to(target_path) and not _is_reusable_output_dir(output_path):
+    if (
+        output_path != target_path
+        and output_path.is_relative_to(target_path)
+        and not _is_reusable_output_dir(output_path)
+    ):
         raise ValueError(
             f"output path collides with existing folder inside scan target: {output_path}"
         )
+
+
+def _validate_scan_output_ownership(
+    output_path: Path,
+    *,
+    tree: bool,
+    manager_dirs: Sequence[Path],
+) -> None:
+    generated_subdir = output_path / ("managers" if tree else "documents")
+    if tree:
+        for manager_path in manager_dirs:
+            manager_out = output_path / "managers" / manager_path.name
+            if manager_out.is_symlink() or (manager_out.exists() and not manager_out.is_dir()):
+                raise ValueError(f"output path subdirectory is not a directory: {manager_out}")
+            manager_docs = manager_out / "documents"
+            if manager_docs.is_symlink() or (manager_docs.exists() and not manager_docs.is_dir()):
+                raise ValueError(f"output path subdirectory is not a directory: {manager_docs}")
+            manager_manifest = manager_out / "documents.json"
+            if manager_manifest.is_symlink() or (
+                manager_manifest.exists() and not manager_manifest.is_file()
+            ):
+                raise ValueError(f"output file path is not a regular file: {manager_manifest}")
+    if not _is_reusable_output_dir(generated_subdir):
+        raise ValueError(
+            f"output path {output_path} collides with existing folder {generated_subdir}"
+        )
+    _validate_root_output_files(output_path, generated_subdir)
+    if tree:
+        for manager_path in manager_dirs:
+            manager_out = output_path / "managers" / manager_path.name
+            if not _is_reusable_output_dir(manager_out):
+                raise ValueError(
+                    f"output path {output_path} collides with existing folder {manager_out}"
+                )
+            manager_docs = manager_out / "documents"
+            if not _is_reusable_output_dir(manager_docs):
+                raise ValueError(
+                    f"output path {output_path} collides with existing folder {manager_docs}"
+                )
 
 
 def _missing_target_ancestors(target_path: Path, output_path: Path) -> list[Path]:
@@ -398,24 +516,21 @@ def run_scan(
     """Extract PDFs for one manager or a tree of manager folders and count fee disagreements."""
     target_path = target_dir.expanduser().resolve()
     output_path = out_dir.expanduser().resolve()
-    _validate_scan_output(target_path, output_path, tree=tree)
+    _validate_scan_output_base(target_path, output_path, tree=tree)
+    manager_dirs = _tree_manager_dirs(target_path, exclude=output_path) if tree else [target_path]
+    _validate_scan_output_ownership(
+        output_path,
+        tree=tree,
+        manager_dirs=manager_dirs if tree else (),
+    )
+    if tree and not manager_dirs:
+        raise _NoPdfsFoundError(f"no manager subfolders under {target_path}")
     mark_output = output_path != target_path and _is_reusable_output_dir(output_path)
     mark_ancestors = _missing_target_ancestors(target_path, output_path) if mark_output else []
-    mark_managers = tree and _is_reusable_output_dir(output_path / "managers")
+    mark_managers = tree
     if tree:
-        manager_dirs = _tree_manager_dirs(target_path, exclude=output_path)
-        if not manager_dirs:
-            raise FileNotFoundError(f"no manager subfolders under {target_path}")
-        for manager_path in manager_dirs:
-            manager_out = output_path / "managers" / manager_path.name
-            if manager_out.exists() and not manager_out.is_dir():
-                raise ValueError(f"output path subdirectory is not a directory: {manager_out}")
-            manager_docs = manager_out / "documents"
-            if manager_docs.exists() and not manager_docs.is_dir():
-                raise ValueError(f"output path subdirectory is not a directory: {manager_docs}")
         default_entity_refs = _manager_default_entity_refs(manager_dirs)
     else:
-        manager_dirs = [target_path]
         default_entity_refs = {target_path: None}
 
     merged_docs: dict[tuple[str, str], dict[str, Any]] = {}
@@ -435,7 +550,7 @@ def run_scan(
                 exclude_dir=output_path,
                 default_entity_ref=default_entity_refs[manager_path],
             )
-        except FileNotFoundError:
+        except _NoPdfsFoundError:
             if tree:
                 continue
             raise
@@ -503,7 +618,7 @@ def run_scan(
             errors_by_key.setdefault(err_key, err)
 
     if not merged_docs:
-        raise FileNotFoundError(f"no PDF files under {target_path}")
+        raise _NoPdfsFoundError(f"no PDF files under {target_path}")
 
     documents = [merged_docs[key] for key in sorted(merged_docs)]
     output_path.mkdir(parents=True, exist_ok=True)
@@ -533,6 +648,8 @@ def run_scan(
         documents,
         errors=errors,
     )
+    generated_subdir = output_path / ("managers" if tree else "documents")
+    _write_owned_root_outputs(generated_subdir, output_path)
     return {
         "counts": (n, d, m, k),
         "line": scan.format_line(n, d, m, k),

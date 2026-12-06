@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-WORKER_VERSION = "2"
+WORKER_VERSION = "3"
 
 _FILENAME_DATE = re.compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})|(?P<compact>\d{8})")
 _YEAR_FOLDER = re.compile(r"^(?P<year>\d{4})$")

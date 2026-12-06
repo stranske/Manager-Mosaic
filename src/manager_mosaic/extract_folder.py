@@ -19,12 +19,18 @@ from manager_mosaic.documents import (
     load_fund_map,
     resolve_as_of,
     resolve_fund,
+    sha256_file,
 )
 
 _DOCUMENTS_DIR = "documents"
 _RESULT_NAME = "result.json"
 _EXTRACT_OUTPUT_MARKER = ".mosaic-extract-output"
+_EXTRACT_OUTPUT_MANIFEST = ".mosaic-extract-outputs.json"
 _SCAN_OUTPUT_MARKER = ".mosaic-scan-output"
+
+
+class _NoPdfsFoundError(FileNotFoundError):
+    """Raised when a manager folder contains no discoverable PDF files."""
 
 
 def _write_result_json(path: Path, payload: dict[str, Any]) -> None:
@@ -206,7 +212,7 @@ def extract_folder(
         and not _is_inside_generated_subdir(pdf, manager_path, generated_dir_cache)
     ]
     if not pdfs:
-        raise FileNotFoundError(f"no PDF files under {manager_path}")
+        raise _NoPdfsFoundError(f"no PDF files under {manager_path}")
 
     grouped = group_by_content(pdfs)
     mark_output = output_path != manager_path and _is_reusable_output_dir(output_path)
@@ -356,10 +362,21 @@ def extract_folder(
                 records.append(future.result())
 
     records.sort(key=lambda item: item["sha256"])
-    (output_path / "documents.json").write_text(
+    manifest_path = output_path / "documents.json"
+    manifest_path.write_text(
         json.dumps(records, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+    if _is_generated_dir(documents_root):
+        (documents_root / _EXTRACT_OUTPUT_MANIFEST).write_text(
+            json.dumps(
+                {"version": 1, "files": {"documents.json": sha256_file(manifest_path)}},
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
 
     no_text_layer = sum(1 for rec in records if rec["status"] == "no_text_layer")
     with_fee_facts = sum(
