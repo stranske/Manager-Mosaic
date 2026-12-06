@@ -300,6 +300,11 @@ def _write_scan_marker(path: Path) -> None:
 def _validate_scan_output(target_path: Path, output_path: Path, *, tree: bool) -> None:
     if output_path.exists() and not output_path.is_dir():
         raise ValueError(f"output path is not a directory: {output_path}")
+    for ancestor in output_path.parents:
+        if ancestor.exists():
+            if not ancestor.is_dir():
+                raise ValueError(f"output path ancestor is not a directory: {ancestor}")
+            break
     if tree and target_path.is_relative_to(output_path / "managers"):
         raise ValueError(f"output path {output_path} collides with scan target {target_path}")
     if not tree and target_path.is_relative_to(output_path / "documents"):
@@ -314,6 +319,19 @@ def _validate_scan_output(target_path: Path, output_path: Path, *, tree: bool) -
         raise ValueError(
             f"output path collides with existing folder inside scan target: {output_path}"
         )
+
+
+def _missing_target_ancestors(target_path: Path, output_path: Path) -> list[Path]:
+    """Return missing directories strictly between ``target_path`` and ``output_path``."""
+    if not output_path.is_relative_to(target_path) or output_path == target_path:
+        return []
+    ancestors: list[Path] = []
+    current = output_path.parent
+    while current != target_path:
+        if not current.exists():
+            ancestors.append(current)
+        current = current.parent
+    return ancestors
 
 
 def _tree_manager_dirs(root: Path, *, exclude: Path | None = None) -> list[Path]:
@@ -380,6 +398,7 @@ def run_scan(
     output_path = out_dir.expanduser().resolve()
     _validate_scan_output(target_path, output_path, tree=tree)
     mark_output = output_path != target_path and _is_reusable_output_dir(output_path)
+    mark_ancestors = _missing_target_ancestors(target_path, output_path) if mark_output else []
     mark_managers = tree and _is_reusable_output_dir(output_path / "managers")
     if tree:
         manager_dirs = _tree_manager_dirs(target_path, exclude=output_path)
@@ -413,6 +432,8 @@ def run_scan(
             raise
         if mark_output:
             _write_scan_marker(output_path)
+            for ancestor in mark_ancestors:
+                _write_scan_marker(ancestor)
         if mark_managers:
             _write_scan_marker(output_path / "managers")
 
@@ -433,8 +454,14 @@ def run_scan(
             doc_key = (entity_ref, sha)
             manager_paths_by_doc[doc_key] = sorted_paths
             if doc_key in merged_docs:
-                combined_paths = sorted(set(merged_docs[doc_key]["paths"]) | set(sorted_paths))
-                merged_docs[doc_key] = {**merged_docs[doc_key], "paths": combined_paths}
+                existing = merged_docs[doc_key]
+                combined_paths = sorted(set(existing["paths"]) | set(sorted_paths))
+                preferred = (
+                    normalized_record
+                    if existing.get("status") != "ok" and normalized_record.get("status") == "ok"
+                    else existing
+                )
+                merged_docs[doc_key] = {**preferred, "paths": combined_paths}
             else:
                 merged_docs[doc_key] = normalized_record
 
@@ -473,6 +500,8 @@ def run_scan(
     output_path.mkdir(parents=True, exist_ok=True)
     if mark_output:
         _write_scan_marker(output_path)
+        for ancestor in mark_ancestors:
+            _write_scan_marker(ancestor)
     if mark_managers:
         _write_scan_marker(output_path / "managers")
     (output_path / "documents.json").write_text(

@@ -1284,3 +1284,139 @@ def test_subsequent_scan_with_different_output_skips_prior_generated_outputs(
         str(Path("Alpha") / "alpha-2025-02-01.pdf"),
         str(Path("Beta") / "beta-2025-01-01.pdf"),
     }
+
+
+def test_tree_scan_marks_newly_created_nested_output_ancestors_without_slug_collision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    runs_mgr = root / "Scan-Runs"
+    runs_mgr.mkdir(parents=True)
+    (runs_mgr / "memo-1.pdf").write_bytes(_text_pdf("Runs memo 1"))
+    (runs_mgr / "memo-2.pdf").write_bytes(_text_pdf("Runs memo 2"))
+    _install_fake_worker(
+        monkeypatch,
+        {"memo-1.pdf": [0.015], "memo-2.pdf": [0.0175]},
+    )
+
+    nested_out = root / "scan_runs" / "run1"
+    expected_line = (
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 2; "
+        "skipped without a text layer: 0"
+    )
+    assert main(["--scan", "--tree", str(root), "--output", str(nested_out)]) == 0
+    assert capsys.readouterr().out.splitlines() == [expected_line]
+    assert (root / "scan_runs" / ".mosaic-scan-output").is_file()
+    assert (nested_out / ".mosaic-scan-output").is_file()
+    first_detail = _read_csv(nested_out / "scan-detail.csv")
+    assert {row["entity_ref"] for row in first_detail} == {"fund:scan_runs"}
+
+    # Re-running the tree scan (both into the same output and into a fresh output) must skip the
+    # newly created ``scan_runs/`` ancestor so ``Scan-Runs`` keeps its ``fund:scan_runs`` identity.
+    assert main(["--scan", "--tree", str(root), "--output", str(nested_out)]) == 0
+    assert capsys.readouterr().out.splitlines() == [expected_line]
+    second_detail = _read_csv(nested_out / "scan-detail.csv")
+    assert {row["entity_ref"] for row in second_detail} == {"fund:scan_runs"}
+
+    fresh_out = tmp_path / "fresh-out"
+    assert main(["--scan", "--tree", str(root), "--output", str(fresh_out)]) == 0
+    assert capsys.readouterr().out.splitlines() == [expected_line]
+    fresh_detail = _read_csv(fresh_out / "scan-detail.csv")
+    assert {row["entity_ref"] for row in fresh_detail} == {"fund:scan_runs"}
+
+    # Nesting under an existing manager folder marks only the newly created child directory,
+    # never the pre-existing manager folder itself.
+    under_mgr_out = runs_mgr / "sub" / "run2"
+    assert main(["--scan", "--tree", str(root), "--output", str(under_mgr_out)]) == 0
+    assert capsys.readouterr().out.splitlines() == [expected_line]
+    assert not (runs_mgr / ".mosaic-scan-output").exists()
+    assert (runs_mgr / "sub" / ".mosaic-scan-output").is_file()
+    assert (under_mgr_out / ".mosaic-scan-output").is_file()
+
+
+def test_tree_scan_merge_prefers_ok_status_when_one_manager_fails_shared_pdf(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    alpha = root / "Alpha"
+    beta = root / "Beta"
+    alpha.mkdir(parents=True)
+    beta.mkdir(parents=True)
+    shared_bytes = _text_pdf("Shared LPA fee schedule")
+    (alpha / "shared-2025-01-01.pdf").write_bytes(shared_bytes)
+    (beta / "shared-2025-01-01.pdf").write_bytes(shared_bytes)
+    fund_map = _write_fund_map(tmp_path / "fund-map.json", [("Shared Fund", ["shared"])])
+
+    def mixed_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        pdf_path = Path(command[command.index("--pdf") + 1])
+        doc_dir = Path(command[command.index("--out") + 1])
+        entity_ref = command[command.index("--entity-ref") + 1]
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        if pdf_path.parent.name == "Alpha":
+            return 1, "transient crash\n", "transient crash"
+        sha256 = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+        _write_valid_fact_set(
+            doc_dir / "dl",
+            pdf_path=pdf_path,
+            producer="stranske/Doc-Lineage",
+            entity_ref=entity_ref,
+            as_of=as_of,
+            values=[0.0175],
+        )
+        result = {
+            "sha256": sha256,
+            "entity_ref": entity_ref,
+            "as_of": as_of,
+            "as_of_basis": as_of_basis,
+            "status": "ok",
+            "worker_version": WORKER_VERSION,
+            "producers": {"dl": {"status": "ok", "fact_count": 1, "message": None}},
+        }
+        extract_folder_module._write_result_json(doc_dir / "result.json", result)
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", mixed_worker)
+    out_dir = tmp_path / "tree-mixed"
+
+    exit_code = main(
+        ["--scan", "--tree", str(root), "--output", str(out_dir), "--fund-map", str(fund_map)]
+    )
+
+    assert exit_code == 0
+    capsys.readouterr()
+    detail_rows = _read_csv(out_dir / "scan-detail.csv")
+    assert len(detail_rows) == 1
+    assert detail_rows[0]["status"] == "ok"
+    assert detail_rows[0]["values"] == "[0.0175]"
+    assert detail_rows[0]["paths"] == (
+        f"{Path('Alpha') / 'shared-2025-01-01.pdf'}; {Path('Beta') / 'shared-2025-01-01.pdf'}"
+    )
+    error_rows = _read_csv(out_dir / "scan-errors.csv")
+    assert len(error_rows) == 1
+    assert error_rows[0]["status"] == "worker_crash"
+    assert error_rows[0]["paths"] == str(Path("Alpha") / "shared-2025-01-01.pdf")
+
+
+def test_scan_rejects_output_path_with_file_ancestor(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    (manager_dir / "memo.pdf").write_bytes(_text_pdf("Memo text"))
+    blocker = tmp_path / "blocker.txt"
+    blocker.write_text("not a directory\n", encoding="utf-8")
+
+    for bad_output in (blocker, blocker / "nested" / "out"):
+        assert main(["--scan", str(manager_dir), "--output", str(bad_output)]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "not a directory" in captured.err.lower()
