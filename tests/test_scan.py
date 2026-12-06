@@ -2118,3 +2118,321 @@ def test_extract_folder_and_scan_reject_symlinked_output_subdirs_manifests_and_m
         assert "collides" in captured.err.lower()
 
     assert worker_calls == []
+
+
+def test_non_object_facts_json_does_not_abort_extract_folder_or_scan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from manager_mosaic import document_worker
+
+    manager_dir = tmp_path / "Alpha"
+    manager_dir.mkdir()
+    bad_pdf = manager_dir / "bad-2025-01-01.pdf"
+    good_pdf = manager_dir / "good-2025-02-01.pdf"
+    bad_pdf.write_bytes(_text_pdf("Bad cached facts"))
+    good_pdf.write_bytes(_text_pdf("Good fee facts"))
+    bad_sha = hashlib.sha256(bad_pdf.read_bytes()).hexdigest()
+    good_sha = hashlib.sha256(good_pdf.read_bytes()).hexdigest()
+
+    out_dir = tmp_path / "scan-out"
+    bad_doc_dir = out_dir / "documents" / bad_sha
+    (bad_doc_dir / "dl").mkdir(parents=True)
+    bad_facts_path = bad_doc_dir / "dl" / "facts.json"
+    bad_facts_path.write_text("[]\n", encoding="utf-8")
+    extract_folder_module._write_result_json(
+        bad_doc_dir / "result.json",
+        {
+            "sha256": bad_sha,
+            "entity_ref": "fund:alpha",
+            "as_of": "2025-01-01",
+            "as_of_basis": "filename",
+            "status": "ok",
+            "worker_version": WORKER_VERSION,
+            "producers": {"dl": {"status": "ok", "fact_count": 0, "message": None}},
+        },
+    )
+
+    good_doc_dir = out_dir / "documents" / good_sha
+    _write_valid_fact_set(
+        good_doc_dir / "dl",
+        pdf_path=good_pdf,
+        producer="stranske/Doc-Lineage",
+        entity_ref="fund:alpha",
+        as_of="2025-02-01",
+        values=[0.0175],
+    )
+    extract_folder_module._write_result_json(
+        good_doc_dir / "result.json",
+        {
+            "sha256": good_sha,
+            "entity_ref": "fund:alpha",
+            "as_of": "2025-02-01",
+            "as_of_basis": "filename",
+            "status": "ok",
+            "worker_version": WORKER_VERSION,
+            "producers": {"dl": {"status": "ok", "fact_count": 1, "message": None}},
+        },
+    )
+
+    # Guard direct helpers on list-root and invalid-JSON facts.json files.
+    assert extract_folder_module._fee_facts_in_document(bad_doc_dir) == 0
+    assert document_worker._fee_fact_count(bad_facts_path, "fund:alpha") == (0, "error")
+    corrupt_path = tmp_path / "corrupt-facts.json"
+    corrupt_path.write_text("{not-json", encoding="utf-8")
+    assert document_worker._fee_fact_count(corrupt_path, "fund:alpha") == (0, "error")
+
+    # Worker must not need to run when cached results match; scan must finish and report the error.
+    def fail_if_called(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del command, timeout_seconds
+        raise AssertionError("cached results should be reused without calling worker")
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fail_if_called)
+
+    exit_code = main(["--scan", str(manager_dir), "--output", str(out_dir)])
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; "
+        "PDFs scanned: 2; "
+        "skipped without a text layer: 0"
+    ]
+    error_rows = _read_csv(out_dir / "scan-errors.csv")
+    assert len(error_rows) == 1
+    assert error_rows[0]["document_sha256"] == bad_sha
+    assert error_rows[0]["producer"] == "dl"
+    assert error_rows[0]["status"] == "error"
+    assert "root must be a json object" in error_rows[0]["message"].lower()
+
+
+def _seed_legacy_extract_dir(
+    out_dir: Path,
+    *,
+    pdf_path: Path,
+    rel_path: str,
+    entity_ref: str,
+    as_of: str,
+    values: list[float],
+    include_manifest: bool = True,
+) -> str:
+    sha = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+    doc_dir = out_dir / "documents" / sha
+    _write_valid_fact_set(
+        doc_dir / "dl",
+        pdf_path=pdf_path,
+        producer="stranske/Doc-Lineage",
+        entity_ref=entity_ref,
+        as_of=as_of,
+        values=values,
+    )
+    extract_folder_module._write_result_json(
+        doc_dir / "result.json",
+        {
+            "sha256": sha,
+            "entity_ref": entity_ref,
+            "as_of": as_of,
+            "as_of_basis": "filename",
+            "status": "ok",
+            "worker_version": WORKER_VERSION,
+            "producers": {"dl": {"status": "ok", "fact_count": len(values), "message": None}},
+        },
+    )
+    if include_manifest:
+        (out_dir / "documents.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "sha256": sha,
+                        "paths": [rel_path],
+                        "entity_ref": entity_ref,
+                        "fund_basis": "manager_folder",
+                        "as_of": as_of,
+                        "as_of_basis": "filename",
+                        "status": "ok",
+                    }
+                ],
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    return sha
+
+
+def test_legacy_pre_marker_extract_output_dirs_are_reused_and_non_mosaic_dirs_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    worker_calls: list[str] = []
+
+    def fail_if_called(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        worker_calls.append(command[command.index("--pdf") + 1])
+        raise AssertionError("worker should not rerun on valid legacy cache hit")
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fail_if_called)
+
+    # 1. Nested pre-marker extract_folder output inside manager_dir is reused without worker rerun
+    #    and upgraded with markers without rediscovering copied source PDFs.
+    nested_mgr = tmp_path / "NestedLegacy"
+    nested_mgr.mkdir()
+    pdf_nested = nested_mgr / "memo-2025-01-01.pdf"
+    pdf_nested.write_bytes(_text_pdf("Nested legacy fee memo"))
+    legacy_nested_out = nested_mgr / "legacy-out"
+    _seed_legacy_extract_dir(
+        legacy_nested_out,
+        pdf_path=pdf_nested,
+        rel_path="memo-2025-01-01.pdf",
+        entity_ref="fund:nestedlegacy",
+        as_of="2025-01-01",
+        values=[0.015],
+    )
+    assert not (legacy_nested_out / ".mosaic-extract-output").exists()
+    counts = extract_folder_module.extract_folder(nested_mgr, legacy_nested_out)
+    assert counts == {"documents": 1, "no_text_layer": 0, "with_fee_facts": 1, "errors": 0}
+    assert (legacy_nested_out / ".mosaic-extract-output").is_file()
+    assert (legacy_nested_out / "documents" / ".mosaic-extract-output").is_file()
+
+    # 2. Pre-marker run_manager output inside manager_dir (with funds/ and run-summary.json) is
+    #    also recognized and reused.
+    run_mgr = tmp_path / "RunLegacy"
+    run_mgr.mkdir()
+    pdf_run = run_mgr / "memo-2025-01-02.pdf"
+    pdf_run.write_bytes(_text_pdf("Run legacy fee memo"))
+    legacy_run_out = run_mgr / "run-out"
+    _seed_legacy_extract_dir(
+        legacy_run_out,
+        pdf_path=pdf_run,
+        rel_path="memo-2025-01-02.pdf",
+        entity_ref="fund:runlegacy",
+        as_of="2025-01-02",
+        values=[0.02],
+    )
+    (legacy_run_out / "funds" / "runlegacy").mkdir(parents=True)
+    (legacy_run_out / "funds" / "runlegacy" / "summary.json").write_text(
+        json.dumps({"entity_ref": "fund:runlegacy", "fund": "RunLegacy"}),
+        encoding="utf-8",
+    )
+    (legacy_run_out / "run-summary.json").write_text(
+        json.dumps(
+            {
+                "manager_dir": str(run_mgr),
+                "documents": 1,
+                "pages_written": 1,
+                "funds_with_fee_facts": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    counts = extract_folder_module.extract_folder(run_mgr, legacy_run_out)
+    assert counts == {"documents": 1, "no_text_layer": 0, "with_fee_facts": 1, "errors": 0}
+    assert (legacy_run_out / ".mosaic-extract-output").is_file()
+
+    # 3. In-place pre-marker extract_folder output is reused by mosaic-run --scan (with cache hit),
+    #    upgrades documents/ with markers + manifest, does not mark manager_dir, and still rejects
+    #    pre-existing unowned scan-detail.csv.
+    inplace_mgr = tmp_path / "InplaceLegacy"
+    inplace_mgr.mkdir()
+    pdf_inplace = inplace_mgr / "memo-2025-01-03.pdf"
+    pdf_inplace.write_bytes(_text_pdf("Inplace legacy fee memo"))
+    _seed_legacy_extract_dir(
+        inplace_mgr,
+        pdf_path=pdf_inplace,
+        rel_path="memo-2025-01-03.pdf",
+        entity_ref="fund:inplacelegacy",
+        as_of="2025-01-03",
+        values=[0.0175],
+    )
+    unowned_detail = inplace_mgr / "scan-detail.csv"
+    unowned_detail.write_text("user-owned-csv\n", encoding="utf-8")
+    assert main(["--scan", str(inplace_mgr), "--output", str(inplace_mgr)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+    assert unowned_detail.read_text(encoding="utf-8") == "user-owned-csv\n"
+    unowned_detail.unlink()
+
+    # Also verify a fresh scan to a separate output skips copied source PDFs inside legacy documents/.
+    separate_out = tmp_path / "separate-out"
+    assert (
+        extract_folder_module._is_inside_generated_subdir(
+            next((inplace_mgr / "documents").rglob("*.pdf")),
+            inplace_mgr,
+            {},
+        )
+        is True
+    )
+    assert not separate_out.exists()
+
+    assert main(["--scan", str(inplace_mgr), "--output", str(inplace_mgr)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; "
+        "PDFs scanned: 1; "
+        "skipped without a text layer: 0"
+    ]
+    assert not (inplace_mgr / ".mosaic-scan-output").exists()
+    assert not (inplace_mgr / ".mosaic-extract-output").exists()
+    assert (inplace_mgr / "documents" / ".mosaic-extract-output").is_file()
+    assert (inplace_mgr / "documents" / ".mosaic-scan-outputs.json").is_file()
+
+    # 4. Mixed or tampered directories that include foreign files are still rejected with an
+    #    actionable next-step message, and --tree never reuses a legacy single-manager directory.
+    mixed_mgr = tmp_path / "MixedLegacy"
+    mixed_mgr.mkdir()
+    pdf_mixed = mixed_mgr / "memo-2025-01-04.pdf"
+    pdf_mixed.write_bytes(_text_pdf("Mixed legacy memo"))
+    mixed_out = mixed_mgr / "mixed-out"
+    _seed_legacy_extract_dir(
+        mixed_out,
+        pdf_path=pdf_mixed,
+        rel_path="memo-2025-01-04.pdf",
+        entity_ref="fund:mixedlegacy",
+        as_of="2025-01-04",
+        values=[0.015],
+    )
+    (mixed_out / "user-notes.txt").write_text("keep me\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="pass an empty or new --output directory"):
+        extract_folder_module.extract_folder(mixed_mgr, mixed_out)
+    assert main(["--scan", str(mixed_mgr), "--output", str(mixed_out)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "pass an empty or new --output directory" in captured.err.lower()
+
+    (mixed_out / "user-notes.txt").unlink()
+    (mixed_out / "documents.json").write_text('{"other_workflow": true}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="collides with existing folder"):
+        extract_folder_module.extract_folder(mixed_mgr, mixed_out)
+
+    # Restore valid legacy manifest and verify --tree still refuses a legacy single-manager dir.
+    _seed_legacy_extract_dir(
+        mixed_out,
+        pdf_path=pdf_mixed,
+        rel_path="memo-2025-01-04.pdf",
+        entity_ref="fund:mixedlegacy",
+        as_of="2025-01-04",
+        values=[0.015],
+    )
+    tree_root = tmp_path / "TreeLegacyCheck"
+    (tree_root / "Alpha").mkdir(parents=True)
+    (tree_root / "Alpha" / "a.pdf").write_bytes(_text_pdf("Tree alpha"))
+    tree_legacy_out = tree_root / "legacy-single"
+    _seed_legacy_extract_dir(
+        tree_legacy_out,
+        pdf_path=tree_root / "Alpha" / "a.pdf",
+        rel_path="a.pdf",
+        entity_ref="fund:alpha",
+        as_of="2025-01-05",
+        values=[0.015],
+    )
+    assert main(["--scan", "--tree", str(tree_root), "--output", str(tree_legacy_out)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+
+    assert worker_calls == []

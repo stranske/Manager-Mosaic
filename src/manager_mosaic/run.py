@@ -13,7 +13,13 @@ from typing import Any
 
 from manager_mosaic import scan
 from manager_mosaic.documents import fund_slug, load_fund_map, resolve_fund, sha256_file
-from manager_mosaic.extract_folder import _NoPdfsFoundError, extract_folder
+from manager_mosaic.extract_folder import (
+    _is_legacy_documents_dir,
+    _is_legacy_documents_manifest,
+    _is_legacy_extract_output_dir,
+    _NoPdfsFoundError,
+    extract_folder,
+)
 
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
@@ -300,7 +306,7 @@ def _is_generated_scan_dir(path: Path) -> bool:
     )
 
 
-def _is_reusable_output_dir(path: Path) -> bool:
+def _is_reusable_output_dir(path: Path, *, allow_legacy: bool = False) -> bool:
     if path.is_symlink():
         return False
     if not path.exists():
@@ -308,6 +314,8 @@ def _is_reusable_output_dir(path: Path) -> bool:
     if not path.is_dir():
         return False
     if _is_generated_scan_dir(path):
+        return True
+    if allow_legacy and _is_legacy_extract_output_dir(path):
         return True
     return not any(path.iterdir())
 
@@ -373,10 +381,21 @@ def _write_owned_root_outputs(generated_subdir: Path, output_path: Path) -> None
     )
 
 
-def _validate_root_output_files(output_path: Path, generated_subdir: Path) -> None:
+def _validate_root_output_files(
+    output_path: Path,
+    generated_subdir: Path,
+    *,
+    allow_legacy_documents_manifest: bool = False,
+) -> None:
     """Reject overwriting unowned or non-file destinations for scan root reports."""
     output_owned = _is_generated_scan_dir(output_path)
     owned_hashes = {} if output_owned else _read_owned_root_outputs(generated_subdir)
+    legacy_docs_dir = (
+        allow_legacy_documents_manifest
+        and not output_owned
+        and not _is_generated_scan_dir(generated_subdir)
+        and _is_legacy_documents_dir(generated_subdir)
+    )
     for name in _SCAN_ROOT_OUTPUT_FILES:
         dest = output_path / name
         if not dest.exists() and not dest.is_symlink():
@@ -384,6 +403,8 @@ def _validate_root_output_files(output_path: Path, generated_subdir: Path) -> No
         if dest.is_symlink() or not dest.is_file():
             raise ValueError(f"output file path is not a regular file: {dest}")
         if output_owned:
+            continue
+        if legacy_docs_dir and name == "documents.json" and _is_legacy_documents_manifest(dest):
             continue
         expected_hash = owned_hashes.get(name)
         if expected_hash is None or sha256_file(dest) != expected_hash:
@@ -410,10 +431,11 @@ def _validate_scan_output_base(target_path: Path, output_path: Path, *, tree: bo
     if (
         output_path != target_path
         and output_path.is_relative_to(target_path)
-        and not _is_reusable_output_dir(output_path)
+        and not _is_reusable_output_dir(output_path, allow_legacy=not tree)
     ):
         raise ValueError(
-            f"output path collides with existing folder inside scan target: {output_path}"
+            f"output path collides with existing folder inside scan target: {output_path}; "
+            "pass an empty or new --output directory"
         )
 
 
@@ -444,11 +466,16 @@ def _validate_scan_output_ownership(
             _validate_regular_output_file(manager_docs / _EXTRACT_ROOT_MANIFEST)
     else:
         _validate_regular_output_file(generated_subdir / _EXTRACT_OUTPUT_MARKER)
-    if not _is_reusable_output_dir(generated_subdir):
+    if not _is_reusable_output_dir(generated_subdir, allow_legacy=not tree):
         raise ValueError(
-            f"output path {output_path} collides with existing folder {generated_subdir}"
+            f"output path {output_path} collides with existing folder {generated_subdir}; "
+            "pass an empty or new --output directory"
         )
-    _validate_root_output_files(output_path, generated_subdir)
+    _validate_root_output_files(
+        output_path,
+        generated_subdir,
+        allow_legacy_documents_manifest=not tree,
+    )
     if tree:
         for manager_path in manager_dirs:
             manager_out = output_path / "managers" / manager_path.name
@@ -548,7 +575,9 @@ def run_scan(
     )
     if tree and not manager_dirs:
         raise _NoPdfsFoundError(f"no manager subfolders under {target_path}")
-    mark_output = output_path != target_path and _is_reusable_output_dir(output_path)
+    mark_output = output_path != target_path and _is_reusable_output_dir(
+        output_path, allow_legacy=not tree
+    )
     mark_ancestors = _missing_target_ancestors(target_path, output_path) if mark_output else []
     mark_managers = tree
     if tree:

@@ -53,7 +53,12 @@ def _write_result_json(out_dir: Path, result: dict[str, Any]) -> None:
 def _fee_fact_count(facts_path: Path, entity_ref: str) -> tuple[int, str | None]:
     if not facts_path.is_file():
         return 0, "error"
-    payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    try:
+        payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return 0, "error"
+    if not isinstance(payload, dict):
+        return 0, "error"
     facts = payload.get("facts")
     if not isinstance(facts, list):
         return 0, "error"
