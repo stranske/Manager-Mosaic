@@ -111,11 +111,7 @@ def _run_worker(
 
 
 def _is_generated_dir(path: Path) -> bool:
-    return (
-        (path / _EXTRACT_OUTPUT_MARKER).is_file()
-        or (path / _SCAN_OUTPUT_MARKER).is_file()
-        or (path / _DOCUMENTS_DIR / _EXTRACT_OUTPUT_MARKER).is_file()
-    )
+    return (path / _EXTRACT_OUTPUT_MARKER).is_file() or (path / _SCAN_OUTPUT_MARKER).is_file()
 
 
 def _is_reusable_output_dir(path: Path) -> bool:
@@ -134,6 +130,10 @@ def _excluded_roots(
     exclude_dir: Path | None,
 ) -> tuple[Path, ...]:
     excluded: list[Path] = []
+    if manager_path.is_relative_to(output_path / _DOCUMENTS_DIR):
+        raise ValueError(
+            f"output directory {output_path} collides with manager folder {manager_path}"
+        )
     if output_path == manager_path:
         docs_dir = output_path / _DOCUMENTS_DIR
         if docs_dir.exists():
@@ -179,6 +179,10 @@ def extract_folder(
 
     grouped = group_by_content(pdfs)
     output_path.mkdir(parents=True, exist_ok=True)
+    if output_path != manager_path:
+        (output_path / _EXTRACT_OUTPUT_MARKER).write_text(
+            "mosaic-extract-output/v1\n", encoding="utf-8"
+        )
     documents_root = output_path / _DOCUMENTS_DIR
     documents_root.mkdir(parents=True, exist_ok=True)
     (documents_root / _EXTRACT_OUTPUT_MARKER).write_text(

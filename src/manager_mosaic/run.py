@@ -279,11 +279,7 @@ def run_manager(
 
 
 def _is_generated_scan_dir(path: Path) -> bool:
-    return (
-        (path / _SCAN_OUTPUT_MARKER).is_file()
-        or (path / _EXTRACT_OUTPUT_MARKER).is_file()
-        or (path / "documents" / _EXTRACT_OUTPUT_MARKER).is_file()
-    )
+    return (path / _SCAN_OUTPUT_MARKER).is_file() or (path / _EXTRACT_OUTPUT_MARKER).is_file()
 
 
 def _is_reusable_output_dir(path: Path) -> bool:
@@ -304,9 +300,9 @@ def _write_scan_marker(path: Path) -> None:
 def _validate_scan_output(target_path: Path, output_path: Path, *, tree: bool) -> None:
     if output_path.exists() and not output_path.is_dir():
         raise ValueError(f"output path is not a directory: {output_path}")
-    if tree and (output_path / "managers") == target_path:
+    if tree and target_path.is_relative_to(output_path / "managers"):
         raise ValueError(f"output path {output_path} collides with scan target {target_path}")
-    if not tree and (output_path / "documents") == target_path:
+    if not tree and target_path.is_relative_to(output_path / "documents"):
         raise ValueError(f"output path {output_path} collides with scan target {target_path}")
     if output_path == target_path:
         generated_subdir = output_path / ("managers" if tree else "documents")
@@ -325,11 +321,12 @@ def _tree_manager_dirs(root: Path, *, exclude: Path | None = None) -> list[Path]
     excluded: set[Path] = set()
     if exclude is not None:
         resolved_exclude = exclude.expanduser().resolve()
-        excluded.add(resolved_exclude)
         if resolved_exclude == resolved_root:
             managers_dir = resolved_exclude / "managers"
             if managers_dir.exists() and _is_reusable_output_dir(managers_dir):
                 excluded.add(managers_dir)
+        elif _is_reusable_output_dir(resolved_exclude):
+            excluded.add(resolved_exclude)
     return sorted(
         entry
         for entry in root.iterdir()
@@ -439,11 +436,13 @@ def run_scan(
                 merged_docs[doc_key] = normalized_record
 
         manager_docs_dir = manager_out / "documents"
-        ok_doc_ids = {
-            f"document:{doc['sha256']}" for doc in manager_records if doc.get("status") == "ok"
+        ok_doc_keys = {
+            (str(doc.get("entity_ref", "")), f"document:{doc['sha256']}")
+            for doc in manager_records
+            if doc.get("status") == "ok"
         }
         for row in scan.statements(manager_docs_dir):
-            if row["document_id"] not in ok_doc_ids:
+            if (row["entity_ref"], row["document_id"]) not in ok_doc_keys:
                 continue
             row_key = (row["entity_ref"], row["document_id"], row["producer"])
             rows_by_key.setdefault(row_key, row)
@@ -588,7 +587,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             workers=args.workers,
             timeout_seconds=args.timeout_seconds,
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 

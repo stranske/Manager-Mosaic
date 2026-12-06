@@ -1073,6 +1073,25 @@ def test_tree_scan_rejects_output_aliasing_existing_manager_folder(
     assert captured.out == ""
     assert "collides" in captured.err.lower()
 
+    # An existing manager folder previously scanned in-place contains
+    # documents/.mosaic-extract-output alongside source PDFs and must still be rejected.
+    assert main(["--scan", str(alpha), "--output", str(alpha)]) == 0
+    capsys.readouterr()
+    assert (alpha / "documents" / ".mosaic-extract-output").is_file()
+    assert main(["--scan", "--tree", str(root), "--output", str(alpha)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+
+    # Output whose generated managers/ directory would enclose the scan root must also be rejected.
+    nested_root = existing_managers / "SubRoot"
+    (nested_root / "Gamma").mkdir(parents=True)
+    (nested_root / "Gamma" / "gamma.pdf").write_bytes(_text_pdf("Gamma memo"))
+    assert main(["--scan", "--tree", str(nested_root), "--output", str(root)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+
 
 def test_tree_mode_keeps_same_slug_manager_folders_distinct(
     tmp_path: Path,
@@ -1113,6 +1132,41 @@ def test_tree_mode_keeps_same_slug_manager_folders_distinct(
     entity_refs = {row["entity_ref"] for row in detail_rows}
     assert len(entity_refs) == 2
     assert all(ref.startswith("fund:alpha_fund_") for ref in entity_refs)
+
+
+def test_real_producers_preserve_disambiguated_entity_ref_for_colliding_slugs(
+    producers_installed: None,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del producers_installed
+    root = tmp_path / "Managers"
+    alpha_space = root / "Alpha Fund"
+    alpha_dash = root / "Alpha-Fund"
+    alpha_space.mkdir(parents=True)
+    alpha_dash.mkdir(parents=True)
+    shutil.copy(NJ_PDF, alpha_space / "nj-doi-2025-01-23-bpea-ix.pdf")
+    shutil.copy(RI_PDF, alpha_dash / "memo-2025-02-26-bpea-ix.pdf")
+    shutil.copy(NJ_PDF, alpha_dash / "nj-doi-2025-01-23-bpea-ix.pdf")
+    out_dir = tmp_path / "tree-real-colliding"
+
+    exit_code = main(["--scan", "--tree", str(root), "--output", str(out_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 2; "
+        "skipped without a text layer: 0"
+    ]
+    assert _read_csv(out_dir / "scan-errors.csv") == []
+    detail_rows = _read_csv(out_dir / "scan-detail.csv")
+    entity_refs = {row["entity_ref"] for row in detail_rows}
+    assert len(entity_refs) == 2
+    assert all(ref.startswith("fund:alpha_fund_") for ref in entity_refs)
+    imi_rows = [row for row in detail_rows if row["producer"] == "stranske/Inv-Man-Intake"]
+    assert {row["entity_ref"] for row in imi_rows} == entity_refs
 
 
 def test_tree_error_merge_preserves_semicolon_in_manager_name(
