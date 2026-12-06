@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,10 +20,20 @@ from manager_mosaic.documents import (
     load_fund_map,
     resolve_as_of,
     resolve_fund,
+    sha256_file,
 )
 
 _DOCUMENTS_DIR = "documents"
 _RESULT_NAME = "result.json"
+_EXTRACT_OUTPUT_MARKER = ".mosaic-extract-output"
+_EXTRACT_OUTPUT_MANIFEST = ".mosaic-extract-outputs.json"
+_SCAN_OUTPUT_MARKER = ".mosaic-scan-output"
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_LEGACY_DOC_CHILDREN = frozenset({_RESULT_NAME, "dl", "imi"})
+
+
+class _NoPdfsFoundError(FileNotFoundError):
+    """Raised when a manager folder contains no discoverable PDF files."""
 
 
 def _write_result_json(path: Path, payload: dict[str, Any]) -> None:
@@ -44,7 +55,7 @@ def _read_result(path: Path) -> dict[str, Any] | None:
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -70,7 +81,9 @@ def _fee_facts_in_document(doc_dir: Path) -> int:
             continue
         try:
             raw = json.loads(facts_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(raw, dict):
             continue
         facts = raw.get("facts", [])
         if not isinstance(facts, list):
@@ -108,6 +121,249 @@ def _run_worker(
     return completed.returncode, stderr, last_line
 
 
+def _is_regular_file(path: Path) -> bool:
+    return not path.is_symlink() and path.is_file()
+
+
+def _validate_regular_output_file(path: Path) -> None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"output file path is not a regular file: {path}")
+
+
+def _is_generated_dir(path: Path) -> bool:
+    return _is_regular_file(path / _EXTRACT_OUTPUT_MARKER) or _is_regular_file(
+        path / _SCAN_OUTPUT_MARKER
+    )
+
+
+def _is_legacy_doc_result(path: Path, *, expected_sha: str) -> bool:
+    if not _is_regular_file(path):
+        return False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    return (
+        payload.get("sha256") == expected_sha
+        and isinstance(payload.get("worker_version"), str)
+        and bool(payload["worker_version"])
+        and isinstance(payload.get("status"), str)
+        and bool(payload["status"])
+        and isinstance(payload.get("entity_ref"), str)
+        and isinstance(payload.get("producers"), dict)
+    )
+
+
+def _is_legacy_documents_dir(path: Path) -> bool:
+    """Return True if ``path`` matches a pre-marker ``extract_folder`` ``documents/`` directory."""
+    if path.is_symlink() or not path.is_dir():
+        return False
+    entries = list(path.iterdir())
+    if not entries:
+        return False
+    valid_results = 0
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_dir():
+            return False
+        if _SHA256_HEX_RE.fullmatch(entry.name) is None:
+            return False
+        for child in entry.iterdir():
+            if child.is_symlink() or child.name not in _LEGACY_DOC_CHILDREN:
+                return False
+            if child.name == _RESULT_NAME:
+                if not child.is_file():
+                    return False
+            elif not child.is_dir():
+                return False
+        if _is_legacy_doc_result(entry / _RESULT_NAME, expected_sha=entry.name):
+            valid_results += 1
+    return valid_results > 0
+
+
+def _is_legacy_documents_manifest(path: Path) -> bool:
+    """Return True if ``path`` matches a pre-marker ``extract_folder`` ``documents.json`` file."""
+    if not _is_regular_file(path):
+        return False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, list):
+        return False
+    for item in payload:
+        if not isinstance(item, dict):
+            return False
+        sha = item.get("sha256")
+        paths = item.get("paths")
+        if (
+            not isinstance(sha, str)
+            or _SHA256_HEX_RE.fullmatch(sha) is None
+            or not isinstance(paths, list)
+            or not all(isinstance(p, str) for p in paths)
+            or not isinstance(item.get("entity_ref"), str)
+            or not isinstance(item.get("status"), str)
+        ):
+            return False
+    return True
+
+
+def _is_legacy_run_summary(path: Path) -> bool:
+    if not _is_regular_file(path):
+        return False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    documents = payload.get("documents")
+    pages_written = payload.get("pages_written")
+    funds_with_fee_facts = payload.get("funds_with_fee_facts")
+    return (
+        isinstance(payload.get("manager_dir"), str)
+        and isinstance(documents, int)
+        and not isinstance(documents, bool)
+        and isinstance(pages_written, int)
+        and not isinstance(pages_written, bool)
+        and isinstance(funds_with_fee_facts, int)
+        and not isinstance(funds_with_fee_facts, bool)
+    )
+
+
+def _is_legacy_funds_dir(path: Path) -> bool:
+    if path.is_symlink() or not path.is_dir():
+        return False
+    for entry in path.iterdir():
+        if entry.is_symlink() or not entry.is_dir():
+            return False
+        summary_path = entry / "summary.json"
+        if not _is_regular_file(summary_path):
+            return False
+        try:
+            payload = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("entity_ref"), str)
+            or not isinstance(payload.get("fund"), str)
+        ):
+            return False
+    return True
+
+
+def _is_legacy_extract_output_dir(path: Path) -> bool:
+    """Return True if ``path`` matches a pre-marker ``extract_folder`` or ``run_manager`` output."""
+    if path.is_symlink() or not path.is_dir():
+        return False
+    if _is_legacy_documents_dir(path):
+        return True
+    docs_dir = path / _DOCUMENTS_DIR
+    if not _is_legacy_documents_dir(docs_dir):
+        return False
+    for entry in path.iterdir():
+        if entry.is_symlink():
+            return False
+        if entry.name == _DOCUMENTS_DIR:
+            continue
+        if entry.name == "documents.json":
+            if not _is_legacy_documents_manifest(entry):
+                return False
+        elif entry.name == "run-summary.json":
+            if not _is_legacy_run_summary(entry):
+                return False
+        elif entry.name == "funds":
+            if not _is_legacy_funds_dir(entry):
+                return False
+        else:
+            return False
+    return True
+
+
+def _is_reusable_output_dir(path: Path) -> bool:
+    if path.is_symlink():
+        return False
+    if not path.exists():
+        return True
+    if not path.is_dir():
+        return False
+    if _is_generated_dir(path):
+        return True
+    if _is_legacy_extract_output_dir(path):
+        return True
+    return not any(path.iterdir())
+
+
+def _is_inside_generated_subdir(
+    path: Path,
+    root: Path,
+    cache: dict[Path, bool],
+) -> bool:
+    parent = path.parent
+    while parent != root:
+        cached = cache.get(parent)
+        if cached is None:
+            cached = _is_generated_dir(parent) or _is_legacy_documents_dir(parent)
+            cache[parent] = cached
+        if cached:
+            return True
+        next_parent = parent.parent
+        if next_parent == parent:
+            break
+        parent = next_parent
+    return False
+
+
+def _excluded_roots(
+    manager_path: Path,
+    output_path: Path,
+    exclude_dir: Path | None,
+) -> tuple[Path, ...]:
+    excluded: list[Path] = []
+    if output_path.exists() and not output_path.is_dir():
+        raise ValueError(f"output directory is not a directory: {output_path}")
+    for ancestor in output_path.parents:
+        if ancestor.exists():
+            if not ancestor.is_dir():
+                raise ValueError(f"output directory ancestor is not a directory: {ancestor}")
+            break
+    docs_dir = output_path / _DOCUMENTS_DIR
+    if docs_dir.is_symlink() or (docs_dir.exists() and not docs_dir.is_dir()):
+        raise ValueError(f"output directory subdirectory is not a directory: {docs_dir}")
+    _validate_regular_output_file(output_path / "documents.json")
+    if output_path != manager_path:
+        _validate_regular_output_file(output_path / _EXTRACT_OUTPUT_MARKER)
+    _validate_regular_output_file(docs_dir / _EXTRACT_OUTPUT_MARKER)
+    _validate_regular_output_file(docs_dir / _EXTRACT_OUTPUT_MANIFEST)
+    if manager_path.is_relative_to(docs_dir):
+        raise ValueError(
+            f"output directory {output_path} collides with manager folder {manager_path}"
+        )
+    if output_path == manager_path:
+        if docs_dir.exists():
+            if not _is_reusable_output_dir(docs_dir):
+                raise ValueError(
+                    f"output directory {output_path} collides with existing folder {docs_dir}; "
+                    "pass an empty or new --output directory"
+                )
+            excluded.append(docs_dir)
+    elif output_path.is_relative_to(manager_path):
+        if not _is_reusable_output_dir(output_path):
+            raise ValueError(
+                "output directory collides with existing folder inside manager folder: "
+                f"{output_path}; pass an empty or new --output directory"
+            )
+        excluded.append(output_path)
+
+    if exclude_dir is not None:
+        resolved_exclude = exclude_dir.expanduser().resolve()
+        if resolved_exclude != manager_path and resolved_exclude.is_relative_to(manager_path):
+            excluded.append(resolved_exclude)
+    return tuple(excluded)
+
+
 def extract_folder(
     manager_dir: Path,
     out_dir: Path,
@@ -115,17 +371,36 @@ def extract_folder(
     fund_map: dict[str, Any] | None = None,
     workers: int | None = None,
     timeout_seconds: int = 300,
+    exclude_dir: Path | None = None,
+    default_entity_ref: str | None = None,
 ) -> dict[str, int]:
     manager_path = manager_dir.expanduser().resolve()
     output_path = out_dir.expanduser().resolve()
-    pdfs = find_pdfs(manager_path)
+    excluded = _excluded_roots(manager_path, output_path, exclude_dir)
+    generated_dir_cache: dict[Path, bool] = {}
+    pdfs = [
+        pdf
+        for pdf in find_pdfs(manager_path)
+        if not any(pdf.is_relative_to(excluded_root) for excluded_root in excluded)
+        and not _is_inside_generated_subdir(pdf, manager_path, generated_dir_cache)
+    ]
     if not pdfs:
-        raise FileNotFoundError(f"no PDF files under {manager_path}")
+        raise _NoPdfsFoundError(f"no PDF files under {manager_path}")
 
     grouped = group_by_content(pdfs)
-    output_path.mkdir(parents=True, exist_ok=True)
+    mark_output = output_path != manager_path and _is_reusable_output_dir(output_path)
     documents_root = output_path / _DOCUMENTS_DIR
+    mark_documents = _is_reusable_output_dir(documents_root)
+    output_path.mkdir(parents=True, exist_ok=True)
+    if mark_output:
+        (output_path / _EXTRACT_OUTPUT_MARKER).write_text(
+            "mosaic-extract-output/v1\n", encoding="utf-8"
+        )
     documents_root.mkdir(parents=True, exist_ok=True)
+    if mark_documents:
+        (documents_root / _EXTRACT_OUTPUT_MARKER).write_text(
+            "mosaic-extract-output/v1\n", encoding="utf-8"
+        )
 
     manager_name = manager_path.name
     pool_size = workers if workers is not None else min(4, os.cpu_count() or 1)
@@ -136,7 +411,12 @@ def extract_folder(
     for sha256, paths in sorted(grouped.items()):
         first_path = paths[0]
         relative = first_path.relative_to(manager_path)
-        fund_name, entity_ref, fund_basis = resolve_fund(relative, manager_name, fund_map)
+        fund_name, entity_ref, fund_basis = resolve_fund(
+            relative,
+            manager_name,
+            fund_map,
+            default_entity_ref=default_entity_ref,
+        )
         as_of, as_of_basis = resolve_as_of(first_path, relative)
         doc_dir = documents_root / sha256
         doc_dir.mkdir(parents=True, exist_ok=True)
@@ -255,10 +535,21 @@ def extract_folder(
                 records.append(future.result())
 
     records.sort(key=lambda item: item["sha256"])
-    (output_path / "documents.json").write_text(
+    manifest_path = output_path / "documents.json"
+    manifest_path.write_text(
         json.dumps(records, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+    if _is_generated_dir(documents_root):
+        (documents_root / _EXTRACT_OUTPUT_MANIFEST).write_text(
+            json.dumps(
+                {"version": 1, "files": {"documents.json": sha256_file(manifest_path)}},
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
 
     no_text_layer = sum(1 for rec in records if rec["status"] == "no_text_layer")
     with_fee_facts = sum(
@@ -301,7 +592,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             workers=args.workers,
             timeout_seconds=args.timeout_seconds,
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 

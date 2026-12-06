@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import tempfile
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from manager_mosaic.documents import WORKER_VERSION, sha256_file
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _DL_DIR = "dl"
 _IMI_DIR = "imi"
+_IMI_SIMPLE_FUND_SUFFIX_RE = re.compile(r"^[a-z0-9](?:[a-z0-9_]*[a-z0-9])?$")
 _RUNNER_SUPPORT = (
     Path(__file__).resolve().parents[2] / "runner_support" / "extraction_thresholds.yaml"
 )
@@ -51,7 +53,12 @@ def _write_result_json(out_dir: Path, result: dict[str, Any]) -> None:
 def _fee_fact_count(facts_path: Path, entity_ref: str) -> tuple[int, str | None]:
     if not facts_path.is_file():
         return 0, "error"
-    payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    try:
+        payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return 0, "error"
+    if not isinstance(payload, dict):
+        return 0, "error"
     facts = payload.get("facts")
     if not isinstance(facts, list):
         return 0, "error"
@@ -90,11 +97,21 @@ def _overall_status(dl: dict[str, Any], imi: dict[str, Any]) -> str:
     return "ok"
 
 
+def _imi_fund_id(entity_ref: str) -> str:
+    """Map canonical ``entity_ref`` to an ``inv_man_intake`` ``fund_id`` that round-trips identically."""
+    if entity_ref.startswith("fund:"):
+        suffix = entity_ref.removeprefix("fund:")
+        if _IMI_SIMPLE_FUND_SUFFIX_RE.fullmatch(suffix):
+            return f"fund_{suffix}"
+    return entity_ref
+
+
 def _write_bundle(
     bundle_path: Path,
     *,
     manager_name: str,
     fund_name: str,
+    entity_ref: str,
     as_of: str,
     sha256: str,
     pdf_name: str,
@@ -105,6 +122,7 @@ def _write_bundle(
         "metadata": {
             "firm_name": manager_name,
             "fund_name": fund_name,
+            "fund_id": _imi_fund_id(entity_ref),
             "received_at": received_at,
             "version_date": as_of,
             "source_channel": "other",
@@ -195,6 +213,7 @@ def run_document(
                 bundle,
                 manager_name=manager_name,
                 fund_name=fund_name,
+                entity_ref=entity_ref,
                 as_of=as_of,
                 sha256=sha256,
                 pdf_name=pdf_copy.name,
