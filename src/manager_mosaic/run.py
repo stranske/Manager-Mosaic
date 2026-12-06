@@ -334,6 +334,7 @@ def _tree_manager_dirs(root: Path, *, exclude: Path | None = None) -> list[Path]
         and not entry.is_symlink()
         and not entry.name.startswith(".")
         and not entry.name.startswith("~$")
+        and not _is_generated_scan_dir(entry)
         and entry.resolve() not in excluded
     )
 
@@ -378,6 +379,8 @@ def run_scan(
     target_path = target_dir.expanduser().resolve()
     output_path = out_dir.expanduser().resolve()
     _validate_scan_output(target_path, output_path, tree=tree)
+    mark_output = output_path != target_path and _is_reusable_output_dir(output_path)
+    mark_managers = tree and _is_reusable_output_dir(output_path / "managers")
     if tree:
         manager_dirs = _tree_manager_dirs(target_path, exclude=output_path)
         if not manager_dirs:
@@ -408,9 +411,9 @@ def run_scan(
             if tree:
                 continue
             raise
-        if output_path != target_path:
+        if mark_output:
             _write_scan_marker(output_path)
-        elif tree:
+        if mark_managers:
             _write_scan_marker(output_path / "managers")
 
         raw_records = json.loads((manager_out / "documents.json").read_text(encoding="utf-8"))
@@ -468,9 +471,9 @@ def run_scan(
 
     documents = [merged_docs[key] for key in sorted(merged_docs)]
     output_path.mkdir(parents=True, exist_ok=True)
-    if output_path != target_path:
+    if mark_output:
         _write_scan_marker(output_path)
-    elif tree:
+    if mark_managers:
         _write_scan_marker(output_path / "managers")
     (output_path / "documents.json").write_text(
         json.dumps(documents, indent=2, sort_keys=True) + "\n",

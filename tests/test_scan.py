@@ -1202,3 +1202,85 @@ def test_tree_error_merge_preserves_semicolon_in_manager_name(
     assert error_rows[0]["status"] == "worker_crash"
     assert error_rows[0]["message"] == "boom"
     assert error_rows[0]["paths"] == f"{Path('B') / 'memo.pdf'}; {Path('Z; A') / 'memo.pdf'}"
+
+
+def test_scan_does_not_mark_preexisting_nonempty_output_dir_as_generated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    corpus = tmp_path / "Corpus"
+    root = corpus / "Root"
+    alpha = root / "Alpha"
+    beta = root / "Beta"
+    alpha.mkdir(parents=True)
+    beta.mkdir(parents=True)
+    (alpha / "alpha.pdf").write_bytes(_text_pdf("Alpha memo"))
+    (beta / "beta.pdf").write_bytes(_text_pdf("Beta memo"))
+    _install_fake_worker(monkeypatch, {"alpha.pdf": [0.015], "beta.pdf": [0.02]})
+
+    # Scanning a single manager into an existing non-empty ancestor folder must not tag that
+    # ancestor as generated output.
+    assert main(["--scan", str(alpha), "--output", str(root)]) == 0
+    capsys.readouterr()
+    assert not (root / ".mosaic-scan-output").exists()
+    assert not (root / ".mosaic-extract-output").exists()
+    assert (root / "documents" / ".mosaic-extract-output").is_file()
+
+    # A subsequent tree scan of Corpus targeting Root as --output must still reject the collision.
+    assert main(["--scan", "--tree", str(corpus), "--output", str(root)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "collides" in captured.err.lower()
+
+
+def test_subsequent_scan_with_different_output_skips_prior_generated_outputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    alpha = root / "Alpha"
+    beta = root / "Beta"
+    alpha.mkdir(parents=True)
+    beta.mkdir(parents=True)
+    (alpha / "alpha-2025-01-01.pdf").write_bytes(_text_pdf("Alpha memo 1"))
+    (alpha / "alpha-2025-02-01.pdf").write_bytes(_text_pdf("Alpha memo 2"))
+    (beta / "beta-2025-01-01.pdf").write_bytes(_text_pdf("Beta memo 1"))
+    _install_fake_worker(
+        monkeypatch,
+        {
+            "alpha-2025-01-01.pdf": [0.015],
+            "alpha-2025-02-01.pdf": [0.0175],
+            "beta-2025-01-01.pdf": [0.02],
+        },
+    )
+    expected_line = (
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 3; "
+        "skipped without a text layer: 0"
+    )
+
+    # Prior tree scan wrote output inside root, another wrote inside Beta, and an in-place single
+    # scan wrote Alpha/documents/.
+    assert main(["--scan", "--tree", str(root), "--output", str(root / "prior-tree-out")]) == 0
+    assert capsys.readouterr().out.splitlines() == [expected_line]
+    assert main(["--scan", "--tree", str(root), "--output", str(beta / "nested-out")]) == 0
+    assert capsys.readouterr().out.splitlines() == [expected_line]
+    assert main(["--scan", str(alpha), "--output", str(alpha)]) == 0
+    capsys.readouterr()
+
+    # A fresh tree scan writing to an unrelated output directory must not discover prior outputs
+    # as managers or rediscover copied PDFs inside Alpha/documents/ or Beta/nested-out/.
+    fresh_out = tmp_path / "fresh-out"
+    assert main(["--scan", "--tree", str(root), "--output", str(fresh_out)]) == 0
+    assert capsys.readouterr().out.splitlines() == [expected_line]
+    detail = _read_csv(fresh_out / "scan-detail.csv")
+    assert len(detail) == 3
+    assert {row["entity_ref"] for row in detail} == {"fund:alpha", "fund:beta"}
+    assert {row["paths"] for row in detail} == {
+        str(Path("Alpha") / "alpha-2025-01-01.pdf"),
+        str(Path("Alpha") / "alpha-2025-02-01.pdf"),
+        str(Path("Beta") / "beta-2025-01-01.pdf"),
+    }

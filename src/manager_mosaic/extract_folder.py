@@ -124,6 +124,26 @@ def _is_reusable_output_dir(path: Path) -> bool:
     return not any(path.iterdir())
 
 
+def _is_inside_generated_subdir(
+    path: Path,
+    root: Path,
+    cache: dict[Path, bool],
+) -> bool:
+    parent = path.parent
+    while parent != root:
+        cached = cache.get(parent)
+        if cached is None:
+            cached = _is_generated_dir(parent)
+            cache[parent] = cached
+        if cached:
+            return True
+        next_parent = parent.parent
+        if next_parent == parent:
+            break
+        parent = next_parent
+    return False
+
+
 def _excluded_roots(
     manager_path: Path,
     output_path: Path,
@@ -169,25 +189,30 @@ def extract_folder(
     manager_path = manager_dir.expanduser().resolve()
     output_path = out_dir.expanduser().resolve()
     excluded = _excluded_roots(manager_path, output_path, exclude_dir)
+    generated_dir_cache: dict[Path, bool] = {}
     pdfs = [
         pdf
         for pdf in find_pdfs(manager_path)
         if not any(pdf.is_relative_to(excluded_root) for excluded_root in excluded)
+        and not _is_inside_generated_subdir(pdf, manager_path, generated_dir_cache)
     ]
     if not pdfs:
         raise FileNotFoundError(f"no PDF files under {manager_path}")
 
     grouped = group_by_content(pdfs)
+    mark_output = output_path != manager_path and _is_reusable_output_dir(output_path)
+    documents_root = output_path / _DOCUMENTS_DIR
+    mark_documents = _is_reusable_output_dir(documents_root)
     output_path.mkdir(parents=True, exist_ok=True)
-    if output_path != manager_path:
+    if mark_output:
         (output_path / _EXTRACT_OUTPUT_MARKER).write_text(
             "mosaic-extract-output/v1\n", encoding="utf-8"
         )
-    documents_root = output_path / _DOCUMENTS_DIR
     documents_root.mkdir(parents=True, exist_ok=True)
-    (documents_root / _EXTRACT_OUTPUT_MARKER).write_text(
-        "mosaic-extract-output/v1\n", encoding="utf-8"
-    )
+    if mark_documents:
+        (documents_root / _EXTRACT_OUTPUT_MARKER).write_text(
+            "mosaic-extract-output/v1\n", encoding="utf-8"
+        )
 
     manager_name = manager_path.name
     pool_size = workers if workers is not None else min(4, os.cpu_count() or 1)
