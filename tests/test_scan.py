@@ -1,0 +1,720 @@
+"""Tests for ``mosaic-run --scan`` and ``manager_mosaic.scan``."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from manager_mosaic import extract_folder as extract_folder_module
+from manager_mosaic import scan
+from manager_mosaic.documents import WORKER_VERSION
+from manager_mosaic.run import main
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = REPO_ROOT / "tests" / "fixtures" / "upstream"
+
+RI_DIR = UPSTREAM / "doc-lineage-real-documents"
+NJ_DIR = UPSTREAM / "inv-man-intake-real-documents"
+RI_PDF = RI_DIR / "source" / "bpea-ix-staff-memo.pdf"
+NJ_PDF = NJ_DIR / "source" / "nj-doi-2025-01-23-bpea-ix.pdf"
+RI_SHA = "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+NJ_SHA = "7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
+
+EMPTY_PDF = b"""%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R/Contents 4 0 R>>endobj
+4 0 obj<</Length 0>>stream
+endstream
+endobj
+xref
+0 5
+0000000000 65535 f
+0000000009 00000 n
+0000000058 00000 n
+0000000115 00000 n
+0000000206 00000 n
+trailer<</Size 5/Root 1 0 R>>
+startxref
+265
+%%EOF
+"""
+
+
+def _text_pdf(text: str) -> bytes:
+    """Return a minimal valid one-page PDF with a text layer."""
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("latin-1")
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R"
+        b"/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>",
+        b"<</Length " + str(len(stream)).encode() + b">>stream\n" + stream + b"\nendstream",
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    body = b"%PDF-1.4\n"
+    offsets = []
+    for number, obj in enumerate(objects, start=1):
+        offsets.append(len(body))
+        body += f"{number} 0 obj".encode() + obj + b"endobj\n"
+    xref_at = len(body)
+    body += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        body += f"{offset:010d} 00000 n \n".encode()
+    body += (
+        f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{xref_at}\n%%EOF\n".encode()
+    )
+    return body
+
+
+def _write_fund_map(path: Path, funds: list[tuple[str, list[str]]]) -> Path:
+    payload = {"funds": [{"fund": name, "match": match} for name, match in funds]}
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    return path
+
+
+def _write_valid_fact_set(
+    run_dir: Path,
+    *,
+    pdf_path: Path,
+    producer: str,
+    entity_ref: str,
+    as_of: str,
+    values: list[float],
+) -> None:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    source_dir = run_dir / "source"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    copied_pdf = source_dir / pdf_path.name
+    shutil.copy2(pdf_path, copied_pdf)
+    sha256 = hashlib.sha256(copied_pdf.read_bytes()).hexdigest()
+
+    facts: list[dict[str, Any]] = []
+    for idx, value in enumerate(values):
+        var_id = f"var:{sha256[:12]}_{producer}_{idx}"
+        fact: dict[str, Any] = {
+            "schema_version": "tracked-variable/v1",
+            "variable_id": var_id,
+            "ontology_key": "fees.management_fee_rate",
+            "entity_ref": entity_ref,
+            "document_id": f"document:{sha256}",
+            "value": value,
+            "unit": "ratio_per_year",
+            "as_of": as_of,
+            "evidence": {
+                "schema_version": "evidence-object/v1",
+                "evidence_id": f"ev:{sha256[:12]}_{idx}",
+                "fact_ref": var_id,
+                "source_id": sha256,
+                "method": "text",
+                "locator": {"page": 0},
+                "excerpt": f"Management fee {value * 100:.2f}%",
+            },
+        }
+        if len(values) > 1:
+            fact["step"] = idx
+            fact["step_label"] = f"step {idx}"
+        facts.append(fact)
+
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": producer,
+        "dictionary_version": "1",
+        "facts": facts,
+    }
+    (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _install_fake_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    values_by_pdf_name: dict[str, list[float]],
+    *,
+    no_text_names: set[str] | None = None,
+) -> None:
+    """Stub ``extract_folder._run_worker`` while exercising real discovery, hashing, and validation."""
+    no_text = no_text_names or set()
+
+    def fake_run_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        pdf_path = Path(command[command.index("--pdf") + 1])
+        doc_dir = Path(command[command.index("--out") + 1])
+        entity_ref = command[command.index("--entity-ref") + 1]
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        sha256 = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+
+        if pdf_path.name in no_text:
+            result: dict[str, Any] = {
+                "sha256": sha256,
+                "entity_ref": entity_ref,
+                "as_of": as_of,
+                "as_of_basis": as_of_basis,
+                "status": "no_text_layer",
+                "worker_version": WORKER_VERSION,
+                "producers": {},
+            }
+            extract_folder_module._write_result_json(doc_dir / "result.json", result)
+            return 0, "", ""
+
+        fee_values = values_by_pdf_name.get(pdf_path.name, [])
+        _write_valid_fact_set(
+            doc_dir / "dl",
+            pdf_path=pdf_path,
+            producer="stranske/Doc-Lineage",
+            entity_ref=entity_ref,
+            as_of=as_of,
+            values=fee_values,
+        )
+        _write_valid_fact_set(
+            doc_dir / "imi",
+            pdf_path=pdf_path,
+            producer="stranske/Inv-Man-Intake",
+            entity_ref=entity_ref,
+            as_of=as_of,
+            values=[],
+        )
+        result = {
+            "sha256": sha256,
+            "entity_ref": entity_ref,
+            "as_of": as_of,
+            "as_of_basis": as_of_basis,
+            "status": "ok",
+            "worker_version": WORKER_VERSION,
+            "producers": {
+                "dl": {"status": "ok", "fact_count": len(fee_values), "message": None},
+                "imi": {"status": "ok", "fact_count": 0, "message": None},
+            },
+        }
+        extract_folder_module._write_result_json(doc_dir / "result.json", result)
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+
+
+def _read_csv(path: Path) -> list[dict[str, str]]:
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def test_scan_line_for_real_memo_pair(
+    producers_installed: None,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del producers_installed
+    manager_dir = tmp_path / "EQT"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26-bpea-ix.pdf")
+    shutil.copy(NJ_PDF, manager_dir / "nj-doi-2025-01-23-bpea-ix.pdf")
+    (manager_dir / "blank.pdf").write_bytes(EMPTY_PDF)
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json",
+        [("BPEA Private Equity Fund IX", ["bpea-ix", "bpea"])],
+    )
+    out_dir = tmp_path / "scan-run"
+
+    exit_code = main(
+        ["--scan", str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]
+    )
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
+    assert lines == [
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 3; "
+        "skipped without a text layer: 1"
+    ]
+    assert (out_dir / "scan-detail.csv").is_file()
+    assert (out_dir / "scan-errors.csv").is_file()
+    assert not (out_dir / "funds").exists()
+
+
+def test_zero_is_printed_not_omitted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Quiet Partners"
+    manager_dir.mkdir()
+    (manager_dir / "letter-2025-03-31.pdf").write_bytes(
+        _text_pdf("Quarterly letter to investors. Portfolio unchanged.")
+    )
+    _install_fake_worker(monkeypatch, {})
+    out_dir = tmp_path / "scan-run"
+
+    exit_code = main(["--scan", str(manager_dir), "--output", str(out_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
+    assert len(lines) == 1
+    assert ": 0; of those disagreeing: 0;" in lines[0]
+    assert lines[0] == (
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; "
+        "PDFs scanned: 1; "
+        "skipped without a text layer: 0"
+    )
+
+
+def test_empty_folder_prints_nothing_and_exits_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    out_dir = tmp_path / "scan-run"
+
+    exit_code = main(["--scan", str(empty), "--output", str(out_dir)])
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert captured.out == ""
+    assert "no pdf" in captured.err.lower()
+
+
+def test_same_values_in_two_documents_do_not_disagree() -> None:
+    rows = [
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "a" * 64,
+            "producer": "stranske/Doc-Lineage",
+            "values": [0.0175],
+            "as_of": "2025-01-01",
+        },
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "b" * 64,
+            "producer": "stranske/Inv-Man-Intake",
+            "values": [0.0175],
+            "as_of": "2025-02-01",
+        },
+    ]
+
+    n, d, m, k = scan.count(rows, set(), ["a" * 64, "b" * 64])
+
+    assert (n, d, m, k) == (1, 0, 2, 0)
+
+
+def test_stepped_statement_differs_from_single_step_with_same_first_value() -> None:
+    rows = [
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "a" * 64,
+            "producer": "stranske/Doc-Lineage",
+            "values": [0.0175, 0.0125],
+            "as_of": "2025-01-01",
+        },
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "b" * 64,
+            "producer": "stranske/Inv-Man-Intake",
+            "values": [0.0175],
+            "as_of": "2025-02-01",
+        },
+    ]
+
+    n, d, m, k = scan.count(rows, set(), ["a" * 64, "b" * 64])
+
+    assert (n, d, m, k) == (1, 1, 2, 0)
+
+
+def test_same_bytes_at_two_paths_count_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    (manager_dir / "a").mkdir(parents=True)
+    (manager_dir / "b").mkdir(parents=True)
+    same_bytes = _text_pdf("Identical memo bytes.")
+    (manager_dir / "a" / "copy1.pdf").write_bytes(same_bytes)
+    (manager_dir / "b" / "copy2.pdf").write_bytes(same_bytes)
+    _install_fake_worker(monkeypatch, {"copy1.pdf": [0.02], "copy2.pdf": [0.02]})
+    out_dir = tmp_path / "scan-run"
+
+    exit_code = main(["--scan", str(manager_dir), "--output", str(out_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; "
+        "PDFs scanned: 1; "
+        "skipped without a text layer: 0"
+    ]
+    detail_rows = _read_csv(out_dir / "scan-detail.csv")
+    assert len(detail_rows) == 1
+    assert "a/copy1.pdf" in detail_rows[0]["paths"]
+    assert "b/copy2.pdf" in detail_rows[0]["paths"]
+
+
+def test_default_fund_is_the_manager_folder_and_says_so_on_stderr(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Acme Capital"
+    manager_dir.mkdir()
+    (manager_dir / "memo-2025-01-01.pdf").write_bytes(_text_pdf("Memo one"))
+    (manager_dir / "memo-2025-02-01.pdf").write_bytes(_text_pdf("Memo two"))
+    _install_fake_worker(
+        monkeypatch,
+        {"memo-2025-01-01.pdf": [0.0175], "memo-2025-02-01.pdf": [0.015]},
+    )
+    out_dir = tmp_path / "scan-run"
+
+    exit_code = main(["--scan", str(manager_dir), "--output", str(out_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 2; "
+        "skipped without a text layer: 0"
+    ]
+    assert "no fund map: each manager folder is counted as one fund" in captured.err
+    assert str(out_dir / "scan-detail.csv") in captured.err
+    detail_rows = _read_csv(out_dir / "scan-detail.csv")
+    assert {row["entity_ref"] for row in detail_rows} == {"fund:acme_capital"}
+    assert {row["fund_basis"] for row in detail_rows} == {"manager_folder"}
+
+
+def test_tree_mode_treats_each_subfolder_as_a_manager(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    alpha = root / "Alpha Capital"
+    beta = root / "Beta Partners"
+    empty = root / "Empty Manager"
+    alpha.mkdir(parents=True)
+    beta.mkdir(parents=True)
+    empty.mkdir(parents=True)
+
+    (alpha / "alpha-2025-01-01.pdf").write_bytes(_text_pdf("Alpha memo 1"))
+    (alpha / "alpha-2025-06-01.pdf").write_bytes(_text_pdf("Alpha memo 2"))
+    (beta / "beta-2025-01-01.pdf").write_bytes(_text_pdf("Beta memo 1"))
+    (beta / "beta-2025-06-01.pdf").write_bytes(_text_pdf("Beta memo 2"))
+    _install_fake_worker(
+        monkeypatch,
+        {
+            "alpha-2025-01-01.pdf": [0.02],
+            "alpha-2025-06-01.pdf": [0.0175],
+            "beta-2025-01-01.pdf": [0.015],
+            "beta-2025-06-01.pdf": [0.015],
+        },
+    )
+    out_dir = tmp_path / "tree-scan"
+
+    exit_code = main(["--scan", "--tree", str(root), "--output", str(out_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 2; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 4; "
+        "skipped without a text layer: 0"
+    ]
+    detail_rows = _read_csv(out_dir / "scan-detail.csv")
+    assert {row["entity_ref"] for row in detail_rows} == {
+        "fund:alpha_capital",
+        "fund:beta_partners",
+    }
+    assert any(row["paths"].startswith("Alpha Capital/") for row in detail_rows)
+    assert any(row["paths"].startswith("Beta Partners/") for row in detail_rows)
+
+
+def test_committed_real_memo_fixtures_produce_expected_scan_line(tmp_path: Path) -> None:
+    """Verify ``statements``, ``count``, ``format_line``, and ``write_detail`` on real fixtures."""
+    docs_dir = tmp_path / "documents"
+    shutil.copytree(RI_DIR, docs_dir / RI_SHA / "dl")
+    shutil.copytree(NJ_DIR, docs_dir / NJ_SHA / "imi")
+    blank_sha = hashlib.sha256(EMPTY_PDF).hexdigest()
+    (docs_dir / blank_sha).mkdir(parents=True)
+
+    documents = [
+        {
+            "sha256": RI_SHA,
+            "paths": ["memo-2025-02-26-bpea-ix.pdf"],
+            "entity_ref": "fund:bpea_private_equity_fund_ix",
+            "fund_basis": "fund_map",
+            "as_of": "2025-02-26",
+            "as_of_basis": "filename",
+            "status": "ok",
+        },
+        {
+            "sha256": NJ_SHA,
+            "paths": ["nj-doi-2025-01-23-bpea-ix.pdf"],
+            "entity_ref": "fund:bpea_private_equity_fund_ix",
+            "fund_basis": "fund_map",
+            "as_of": "2025-01-23",
+            "as_of_basis": "filename",
+            "status": "ok",
+        },
+        {
+            "sha256": blank_sha,
+            "paths": ["blank.pdf"],
+            "entity_ref": "fund:eqt",
+            "fund_basis": "manager_folder",
+            "as_of": "2025-01-01",
+            "as_of_basis": "file_mtime",
+            "status": "no_text_layer",
+        },
+    ]
+
+    rows = scan.statements(docs_dir)
+    n, d, m, k = scan.count(rows, {blank_sha}, documents)
+    assert scan.format_line(n, d, m, k) == (
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 3; "
+        "skipped without a text layer: 1"
+    )
+
+    detail_path, errors_path = scan.write_detail(tmp_path / "scan-detail.csv", rows, documents)
+    detail_rows = _read_csv(detail_path)
+    assert len(detail_rows) == 3
+    blank_row = next(row for row in detail_rows if row["document_sha256"] == blank_sha)
+    assert blank_row["values"] == ""
+    assert blank_row["status"] == "no_text_layer"
+    assert _read_csv(errors_path) == []
+
+
+def test_same_document_producer_disagreement_does_not_add_to_d(tmp_path: Path) -> None:
+    single_doc_rows = [
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "a" * 64,
+            "producer": "stranske/Doc-Lineage",
+            "values": [0.015],
+            "as_of": "2025-01-01",
+        },
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "a" * 64,
+            "producer": "stranske/Inv-Man-Intake",
+            "values": [0.0175],
+            "as_of": "2025-01-01",
+        },
+    ]
+    assert scan.count(single_doc_rows, set(), ["a" * 64]) == (0, 0, 1, 0)
+
+    two_doc_same_split_rows = [
+        *single_doc_rows,
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "b" * 64,
+            "producer": "stranske/Doc-Lineage",
+            "values": [0.015],
+            "as_of": "2025-02-01",
+        },
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "b" * 64,
+            "producer": "stranske/Inv-Man-Intake",
+            "values": [0.0175],
+            "as_of": "2025-02-01",
+        },
+    ]
+    assert scan.count(two_doc_same_split_rows, set(), ["a" * 64, "b" * 64]) == (1, 0, 2, 0)
+
+    docs = [
+        {
+            "sha256": "a" * 64,
+            "paths": ["doc1.pdf"],
+            "entity_ref": "fund:alpha",
+            "fund_basis": "manager_folder",
+            "as_of": "2025-01-01",
+            "as_of_basis": "filename",
+            "status": "ok",
+        }
+    ]
+    detail_path, _ = scan.write_detail(tmp_path / "scan-detail.csv", single_doc_rows, docs)
+    detail_rows = _read_csv(detail_path)
+    assert len(detail_rows) == 2
+    assert {row["producer"] for row in detail_rows} == {
+        "stranske/Doc-Lineage",
+        "stranske/Inv-Man-Intake",
+    }
+
+
+@pytest.mark.parametrize("workers", ["0", "-1"])
+def test_scan_rejects_workers_below_1(
+    workers: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+
+    exit_code = main(
+        ["--scan", str(manager_dir), "--output", str(tmp_path / "out"), "--workers", workers]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert captured.out == ""
+    assert "--workers" in captured.err
+
+
+def test_scan_rejects_missing_folder(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    missing = tmp_path / "does-not-exist"
+
+    exit_code = main(["--scan", str(missing), "--output", str(tmp_path / "out")])
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert captured.out == ""
+    assert "not found" in captured.err.lower()
+
+
+def test_scan_default_output_is_mosaic_scan_run_in_cwd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    (manager_dir / "memo.pdf").write_bytes(_text_pdf("Memo text"))
+    _install_fake_worker(monkeypatch, {})
+    work_dir = tmp_path / "cwd"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+
+    exit_code = main(["--scan", str(manager_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    expected_detail = (work_dir / "mosaic-scan-run" / "scan-detail.csv").resolve()
+    assert expected_detail.is_file()
+    assert str(expected_detail) in captured.err
+
+
+def test_scan_errors_csv_records_all_error_types(tmp_path: Path) -> None:
+    docs_dir = tmp_path / "documents"
+    for sha, payload in [
+        (
+            "1" * 64,
+            {"status": "timeout", "producers": {}},
+        ),
+        (
+            "2" * 64,
+            {"status": "worker_crash", "producers": {}, "message": "segfault in worker"},
+        ),
+        (
+            "3" * 64,
+            {
+                "status": "error",
+                "producers": {
+                    "dl": {"status": "error", "fact_count": 0, "message": "dl parse error"},
+                    "imi": {"status": "error", "fact_count": 0, "message": "imi exit 1"},
+                },
+            },
+        ),
+        (
+            "4" * 64,
+            {
+                "status": "ok",
+                "producers": {
+                    "dl": {"status": "entity_ref_mismatch", "fact_count": 1, "message": None},
+                    "imi": {"status": "ok", "fact_count": 0, "message": None},
+                },
+            },
+        ),
+    ]:
+        doc_dir = docs_dir / sha
+        doc_dir.mkdir(parents=True)
+        (doc_dir / "result.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    documents = [
+        {
+            "sha256": "1" * 64,
+            "paths": ["t.pdf"],
+            "entity_ref": "fund:a",
+            "fund_basis": "manager_folder",
+            "as_of": "2025-01-01",
+            "as_of_basis": "filename",
+            "status": "timeout",
+        },
+        {
+            "sha256": "2" * 64,
+            "paths": ["c.pdf"],
+            "entity_ref": "fund:a",
+            "fund_basis": "manager_folder",
+            "as_of": "2025-01-01",
+            "as_of_basis": "filename",
+            "status": "worker_crash",
+        },
+        {
+            "sha256": "3" * 64,
+            "paths": ["e.pdf"],
+            "entity_ref": "fund:a",
+            "fund_basis": "manager_folder",
+            "as_of": "2025-01-01",
+            "as_of_basis": "filename",
+            "status": "error",
+        },
+        {
+            "sha256": "4" * 64,
+            "paths": ["m.pdf"],
+            "entity_ref": "fund:a",
+            "fund_basis": "manager_folder",
+            "as_of": "2025-01-01",
+            "as_of_basis": "filename",
+            "status": "ok",
+        },
+    ]
+
+    _, errors_path = scan.write_detail(tmp_path / "scan-detail.csv", [], documents)
+    error_rows = _read_csv(errors_path)
+    statuses = {row["status"] for row in error_rows}
+    assert statuses == {"timeout", "worker_crash", "error", "entity_ref_mismatch"}
+    crash_row = next(row for row in error_rows if row["status"] == "worker_crash")
+    assert crash_row["message"] == "segfault in worker"
+    dl_error = next(
+        row for row in error_rows if row["status"] == "error" and row["producer"] == "dl"
+    )
+    assert dl_error["message"] == "dl parse error"
+    mismatch_row = next(row for row in error_rows if row["status"] == "entity_ref_mismatch")
+    assert mismatch_row["producer"] == "dl"
+    assert mismatch_row["message"] != ""
+
+
+def test_statements_skips_invalid_facts_and_rounds_stepped_values(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "memo.pdf"
+    pdf_path.write_bytes(_text_pdf("Stepped memo"))
+    sha = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+    docs_dir = tmp_path / "documents"
+
+    _write_valid_fact_set(
+        docs_dir / sha / "dl",
+        pdf_path=pdf_path,
+        producer="stranske/Doc-Lineage",
+        entity_ref="fund:alpha",
+        as_of="2025-01-01",
+        values=[0.01750000004, 0.01250000006],
+    )
+    bad_dir = docs_dir / sha / "imi"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "facts.json").write_text(json.dumps({"schema_version": "bad"}), encoding="utf-8")
+
+    rows = scan.statements(docs_dir)
+    assert len(rows) == 1
+    assert rows[0]["values"] == [0.0175, 0.0125000001]
+    assert rows[0]["as_of"] == "2025-01-01"
+    assert rows[0]["producer"] == "stranske/Doc-Lineage"

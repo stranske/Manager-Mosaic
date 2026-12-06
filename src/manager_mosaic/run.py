@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from manager_mosaic import scan
 from manager_mosaic.documents import load_fund_map, resolve_fund
 from manager_mosaic.extract_folder import extract_folder
 
@@ -17,6 +18,7 @@ _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
 _FUNDS_DIR = "funds"
 _EXTRACTION_FAILURES = {"error", "worker_crash", "timeout"}
+_DEFAULT_SCAN_OUTPUT = Path("mosaic-scan-run")
 
 
 def _read_fee_facts(run_dir: Path) -> tuple[str | None, list[dict[str, Any]]]:
@@ -273,28 +275,170 @@ def run_manager(
     return run_summary
 
 
+def _tree_manager_dirs(root: Path) -> list[Path]:
+    return sorted(
+        entry
+        for entry in root.iterdir()
+        if entry.is_dir()
+        and not entry.is_symlink()
+        and not entry.name.startswith(".")
+        and not entry.name.startswith("~$")
+    )
+
+
+def run_scan(
+    target_dir: Path,
+    out_dir: Path,
+    *,
+    tree: bool = False,
+    fund_map: dict[str, Any] | None = None,
+    workers: int | None = None,
+    timeout_seconds: int = 300,
+) -> dict[str, Any]:
+    """Extract PDFs for one manager or a tree of manager folders and count fee disagreements."""
+    target_path = target_dir.expanduser().resolve()
+    output_path = out_dir.expanduser().resolve()
+    if tree:
+        manager_dirs = _tree_manager_dirs(target_path)
+        if not manager_dirs:
+            raise FileNotFoundError(f"no manager subfolders under {target_path}")
+    else:
+        manager_dirs = [target_path]
+
+    merged_docs: dict[str, dict[str, Any]] = {}
+    for manager_path in manager_dirs:
+        try:
+            extract_folder(
+                manager_path,
+                output_path,
+                fund_map=fund_map,
+                workers=workers,
+                timeout_seconds=timeout_seconds,
+            )
+        except FileNotFoundError:
+            if tree:
+                continue
+            raise
+        records = json.loads((output_path / "documents.json").read_text(encoding="utf-8"))
+        for record in records:
+            sha = str(record["sha256"])
+            rel_paths = (
+                [f"{manager_path.name}/{path}" for path in record["paths"]]
+                if tree
+                else list(record["paths"])
+            )
+            if sha in merged_docs:
+                combined_paths = sorted(set(merged_docs[sha]["paths"]) | set(rel_paths))
+                merged_docs[sha] = {**record, "paths": combined_paths}
+            else:
+                merged_docs[sha] = {**record, "paths": sorted(set(rel_paths))}
+
+    if not merged_docs:
+        raise FileNotFoundError(f"no PDF files under {target_path}")
+
+    documents = [merged_docs[sha] for sha in sorted(merged_docs)]
+    (output_path / "documents.json").write_text(
+        json.dumps(documents, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    documents_dir = output_path / "documents"
+    ok_doc_ids = {f"document:{doc['sha256']}" for doc in documents if doc.get("status") == "ok"}
+    rows = [row for row in scan.statements(documents_dir) if row["document_id"] in ok_doc_ids]
+    no_text_layer = {
+        str(doc["sha256"]) for doc in documents if doc.get("status") == "no_text_layer"
+    }
+    n, d, m, k = scan.count(rows, no_text_layer, documents)
+    errors = scan.collect_errors(documents_dir, documents)
+    detail_path, errors_path = scan.write_detail(
+        output_path / "scan-detail.csv",
+        rows,
+        documents,
+        errors=errors,
+    )
+    return {
+        "counts": (n, d, m, k),
+        "line": scan.format_line(n, d, m, k),
+        "errors": errors,
+        "detail_path": detail_path,
+        "errors_path": errors_path,
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point for ``mosaic-run``."""
     parser = argparse.ArgumentParser(
         prog="mosaic-run",
         description=(
             "Extract fee facts from every PDF in a manager folder and write one HTML page "
-            "per fund with fee facts."
+            "per fund with fee facts, or scan for cross-document fee disagreements."
         ),
     )
     parser.add_argument("manager_dir", type=Path)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Output directory (defaults to mosaic-scan-run with --scan).",
+    )
     parser.add_argument("--fund-map", type=Path, default=None)
     parser.add_argument("--workers", type=int, default=None)
     parser.add_argument("--timeout-seconds", type=int, default=300)
+    parser.add_argument(
+        "--scan", action="store_true", help="Count cross-document fee disagreements."
+    )
+    parser.add_argument(
+        "--tree",
+        action="store_true",
+        help="With --scan, treat each immediate subfolder as one manager.",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.tree and not args.scan:
+        print("error: --tree requires --scan", file=sys.stderr)
+        return 2
+
+    if args.scan and args.workers is not None and args.workers < 1:
+        print(f"error: --workers must be at least 1, got {args.workers}", file=sys.stderr)
+        return 2
 
     manager_dir = args.manager_dir.expanduser().resolve()
     if not manager_dir.is_dir():
         print(f"error: manager folder not found: {manager_dir}", file=sys.stderr)
         return 2
 
-    fund_map_payload = load_fund_map(args.fund_map) if args.fund_map is not None else None
+    try:
+        fund_map_payload = load_fund_map(args.fund_map) if args.fund_map is not None else None
+    except (OSError, ValueError) as exc:
+        print(f"error: invalid fund map: {exc}", file=sys.stderr)
+        return 2
+
+    if args.scan:
+        output_dir = args.output if args.output is not None else _DEFAULT_SCAN_OUTPUT
+        try:
+            result = run_scan(
+                manager_dir,
+                output_dir,
+                tree=args.tree,
+                fund_map=fund_map_payload,
+                workers=args.workers,
+                timeout_seconds=args.timeout_seconds,
+            )
+        except FileNotFoundError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
+        print(result["line"])
+        if args.fund_map is None:
+            print("no fund map: each manager folder is counted as one fund", file=sys.stderr)
+        else:
+            print(f"fund map: {args.fund_map}", file=sys.stderr)
+        print(f"errors: {len(result['errors'])}", file=sys.stderr)
+        print(f"detail: {result['detail_path']}", file=sys.stderr)
+        return 0
+
+    if args.output is None:
+        parser.error("the following arguments are required: --output")
 
     try:
         summary = run_manager(
