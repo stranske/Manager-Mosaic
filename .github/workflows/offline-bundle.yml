@@ -1,0 +1,72 @@
+name: Offline bundle
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - runner-requirements.txt
+      - pyproject.toml
+      - scripts/build_offline_bundle.py
+      - scripts/offline_smoke.py
+      - docs/offline/**
+      - .github/workflows/offline-bundle.yml
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Python tag
+        id: tag
+        run: |
+          version='${{ matrix.python-version }}'
+          echo "tag=py${version//./}" >> "$GITHUB_OUTPUT"
+
+      - name: Build bundle and portable folder
+        run: |
+          set -o pipefail
+          echo "### Build (Python ${{ matrix.python-version }})" >> "$GITHUB_STEP_SUMMARY"
+          python scripts/build_offline_bundle.py --out dist | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke test routes P, A and B
+        run: |
+          set -o pipefail
+          echo "### Smoke (Python ${{ matrix.python-version }})" >> "$GITHUB_STEP_SUMMARY"
+          python scripts/offline_smoke.py \
+            --bundle "dist/mosaic-offline-${{ steps.tag.outputs.tag }}-win_amd64.zip" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mosaic-portable-${{ steps.tag.outputs.tag }}-win_amd64.zip
+          path: dist/mosaic-portable-${{ steps.tag.outputs.tag }}-win_amd64.zip
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload offline bundle zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mosaic-offline-${{ steps.tag.outputs.tag }}-win_amd64.zip
+          path: dist/mosaic-offline-${{ steps.tag.outputs.tag }}-win_amd64.zip
+          retention-days: 30
+          if-no-files-found: error
