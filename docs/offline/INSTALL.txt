@@ -1,0 +1,86 @@
+Manager Mosaic offline bundle for Python {python_tag} on Windows (64-bit)
+=========================================================================
+
+Two zips are built for this Python version:
+
+  mosaic-portable-{python_tag}-win_amd64.zip  a portable folder: python.org embeddable Python
+                                              with every package already installed beside it
+  mosaic-offline-{python_tag}-win_amd64.zip   a wheel folder ("wheelhouse") for an interpreter
+                                              that is already on the computer
+
+Lines that start with ">" are commands. Type each one (without the ">") into a Command
+Prompt window and press Enter. Nothing here is a shell script, and nothing needs the internet.
+In the commands:
+
+  PY                stands for the full path of the Python interpreter on the computer,
+                    for example C:\Program Files\SomeApp\python\python.exe
+  <unzipped>        the folder you unzipped the zip into
+  <folder>          a working folder of your choice, for example in the synced library
+  <manager folder>  one folder holding one manager's PDFs
+
+The first run reads PDFs only and writes only under the folder given to --output.
+
+
+Route P (portable, try this first)
+----------------------------------
+
+P1. Unzip mosaic-portable-{python_tag}-win_amd64.zip into <unzipped>.
+P2. Run one scan of one manager folder. Nothing is installed:
+
+    > "<unzipped>\portable\python\python.exe" -m manager_mosaic.run --scan "<manager folder>" --output "<folder>\scan-out"
+
+P3. If Windows refuses to start python.exe, copy the message as text and continue with
+    Route A or Route B below. Otherwise go to step 5.
+
+
+Routes A and B (wheel folder, for the interpreter already on the computer)
+--------------------------------------------------------------------------
+
+Unzip mosaic-offline-{python_tag}-win_amd64.zip into <unzipped>.
+
+1. Check the interpreter version. It must print 3.13 or 3.14, matching the "{python_tag}" in
+   the zip name (py313 is 3.13, py314 is 3.14). If it prints another version, stop and
+   report that text.
+
+    > "PY" --version
+
+2. Check for pip, then for venv. If one fails, say which step failed (2a pip, or 2b venv)
+   and copy its message as text. If 2a fails, stop. If only 2b fails, use Route B.
+
+    > "PY" -m pip --version
+    > "PY" -m venv --help
+
+3. Install, by one of the two routes.
+
+   Route A (venv):
+
+    > "PY" -m venv "<folder>\mosaic-env"
+    > "<folder>\mosaic-env\Scripts\python.exe" -m pip install --no-index --find-links "<unzipped>\wheelhouse" manager-mosaic inv-man-intake doc-lineage deliverable-render
+
+   For step 4, <mosaic python> is <folder>\mosaic-env\Scripts\python.exe.
+
+   Route B (no venv):
+
+    > "PY" -m pip install --no-index --find-links "<unzipped>\wheelhouse" --target "<folder>\mosaic-lib" manager-mosaic inv-man-intake doc-lineage deliverable-render
+
+   For step 4, <mosaic python> is PY, and the environment variable PYTHONPATH must be set
+   to <folder>\mosaic-lib in the same Command Prompt window before the command
+   (in Command Prompt: set PYTHONPATH=<folder>\mosaic-lib).
+   Route B does not work for an interpreter that has a file named python3XY._pth (for
+   example python313._pth) in the same folder as its python.exe: that interpreter ignores
+   PYTHONPATH. For such an interpreter use Route A, or Route P, which needs no interpreter.
+
+4. Run one scan of one manager folder:
+
+    > "<mosaic python>" -m manager_mosaic.run --scan "<manager folder>" --output "<folder>\scan-out"
+
+
+5. What to send back
+--------------------
+
+The single line the scan printed, copied as text, for example
+
+    funds with a management fee stated in two or more documents: 1; of those disagreeing: 1; PDFs scanned: 3; skipped without a text layer: 1
+
+and the route that printed it (P, A or B). If a step failed, send its message as text and
+the step number instead.

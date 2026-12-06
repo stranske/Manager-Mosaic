@@ -17,9 +17,7 @@ _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _DL_DIR = "dl"
 _IMI_DIR = "imi"
 _IMI_SIMPLE_FUND_SUFFIX_RE = re.compile(r"^[a-z0-9](?:[a-z0-9_]*[a-z0-9])?$")
-_RUNNER_SUPPORT = (
-    Path(__file__).resolve().parents[2] / "runner_support" / "extraction_thresholds.yaml"
-)
+_RUNNER_SUPPORT = Path(__file__).resolve().parent / "extraction_thresholds.yaml"
 
 
 def _imi_threshold_config() -> Path:
