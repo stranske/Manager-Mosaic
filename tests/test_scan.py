@@ -353,8 +353,8 @@ def test_same_bytes_at_two_paths_count_once(
     ]
     detail_rows = _read_csv(out_dir / "scan-detail.csv")
     assert len(detail_rows) == 1
-    assert "a/copy1.pdf" in detail_rows[0]["paths"]
-    assert "b/copy2.pdf" in detail_rows[0]["paths"]
+    assert str(Path("a") / "copy1.pdf") in detail_rows[0]["paths"]
+    assert str(Path("b") / "copy2.pdf") in detail_rows[0]["paths"]
 
 
 def test_default_fund_is_the_manager_folder_and_says_so_on_stderr(
@@ -432,8 +432,99 @@ def test_tree_mode_treats_each_subfolder_as_a_manager(
         "fund:alpha_capital",
         "fund:beta_partners",
     }
-    assert any(row["paths"].startswith("Alpha Capital/") for row in detail_rows)
-    assert any(row["paths"].startswith("Beta Partners/") for row in detail_rows)
+    assert any(Path(row["paths"]).parts[0] == "Alpha Capital" for row in detail_rows)
+    assert any(Path(row["paths"]).parts[0] == "Beta Partners" for row in detail_rows)
+
+
+def test_output_folder_inside_scan_root_is_not_rediscovered(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    alpha = root / "Alpha"
+    alpha.mkdir(parents=True)
+    (alpha / "memo-2025-01-01.pdf").write_bytes(_text_pdf("Alpha memo 1"))
+    (alpha / "memo-2025-02-01.pdf").write_bytes(_text_pdf("Alpha memo 2"))
+    _install_fake_worker(
+        monkeypatch,
+        {"memo-2025-01-01.pdf": [0.015], "memo-2025-02-01.pdf": [0.0175]},
+    )
+
+    tree_out = root / "mosaic-scan-run"
+    assert main(["--scan", "--tree", str(root), "--output", str(tree_out)]) == 0
+    first_out = capsys.readouterr().out
+    assert main(["--scan", "--tree", str(root), "--output", str(tree_out)]) == 0
+    second_out = capsys.readouterr().out
+    assert second_out == first_out
+    assert second_out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 2; "
+        "skipped without a text layer: 0"
+    ]
+    tree_detail = _read_csv(tree_out / "scan-detail.csv")
+    assert {row["entity_ref"] for row in tree_detail} == {"fund:alpha"}
+
+    single_out = alpha / "mosaic-scan-run"
+    assert main(["--scan", str(alpha), "--output", str(single_out)]) == 0
+    capsys.readouterr()
+    assert main(["--scan", str(alpha), "--output", str(single_out)]) == 0
+    single_second = capsys.readouterr().out
+    assert single_second.splitlines() == [
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 2; "
+        "skipped without a text layer: 0"
+    ]
+    single_detail = _read_csv(single_out / "scan-detail.csv")
+    assert len(single_detail) == 2
+    assert all("mosaic-scan-run" not in row["paths"] for row in single_detail)
+
+
+def test_tree_mode_preserves_each_managers_association_with_shared_pdf(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    alpha = root / "Alpha"
+    beta = root / "Beta"
+    alpha.mkdir(parents=True)
+    beta.mkdir(parents=True)
+
+    shared_bytes = _text_pdf("Shared LPA fee schedule")
+    (alpha / "shared-2025-01-01.pdf").write_bytes(shared_bytes)
+    (alpha / "alpha-2025-06-01.pdf").write_bytes(_text_pdf("Alpha letter"))
+    (beta / "shared-2025-01-01.pdf").write_bytes(shared_bytes)
+    (beta / "beta-2025-06-01.pdf").write_bytes(_text_pdf("Beta letter"))
+    _install_fake_worker(
+        monkeypatch,
+        {
+            "shared-2025-01-01.pdf": [0.015],
+            "alpha-2025-06-01.pdf": [0.02],
+            "beta-2025-06-01.pdf": [0.015],
+        },
+    )
+    out_dir = tmp_path / "tree-shared"
+
+    exit_code = main(["--scan", "--tree", str(root), "--output", str(out_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 2; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 3; "
+        "skipped without a text layer: 0"
+    ]
+    detail_rows = _read_csv(out_dir / "scan-detail.csv")
+    shared_sha = hashlib.sha256(shared_bytes).hexdigest()
+    shared_rows = [row for row in detail_rows if row["document_sha256"] == shared_sha]
+    assert {(row["entity_ref"], row["paths"]) for row in shared_rows} == {
+        ("fund:alpha", str(Path("Alpha") / "shared-2025-01-01.pdf")),
+        ("fund:beta", str(Path("Beta") / "shared-2025-01-01.pdf")),
+    }
 
 
 def test_committed_real_memo_fixtures_produce_expected_scan_line(tmp_path: Path) -> None:
@@ -529,6 +620,59 @@ def test_same_document_producer_disagreement_does_not_add_to_d(tmp_path: Path) -
         },
     ]
     assert scan.count(two_doc_same_split_rows, set(), ["a" * 64, "b" * 64]) == (1, 0, 2, 0)
+
+    asymmetric_single_doc_split_rows = [
+        *single_doc_rows,
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "b" * 64,
+            "producer": "stranske/Doc-Lineage",
+            "values": [0.015],
+            "as_of": "2025-02-01",
+        },
+    ]
+    assert scan.count(asymmetric_single_doc_split_rows, set(), ["a" * 64, "b" * 64]) == (
+        1,
+        0,
+        2,
+        0,
+    )
+
+    asymmetric_real_cross_doc_diff_rows = [
+        *single_doc_rows,
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "b" * 64,
+            "producer": "stranske/Inv-Man-Intake",
+            "values": [0.015],
+            "as_of": "2025-02-01",
+        },
+    ]
+    assert scan.count(asymmetric_real_cross_doc_diff_rows, set(), ["a" * 64, "b" * 64]) == (
+        1,
+        1,
+        2,
+        0,
+    )
+
+    swapped_producers_rows = [
+        *single_doc_rows,
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "b" * 64,
+            "producer": "stranske/Doc-Lineage",
+            "values": [0.0175],
+            "as_of": "2025-02-01",
+        },
+        {
+            "entity_ref": "fund:alpha",
+            "document_id": "document:" + "b" * 64,
+            "producer": "stranske/Inv-Man-Intake",
+            "values": [0.015],
+            "as_of": "2025-02-01",
+        },
+    ]
+    assert scan.count(swapped_producers_rows, set(), ["a" * 64, "b" * 64]) == (1, 1, 2, 0)
 
     docs = [
         {
@@ -718,3 +862,35 @@ def test_statements_skips_invalid_facts_and_rounds_stepped_values(tmp_path: Path
     assert rows[0]["values"] == [0.0175, 0.0125000001]
     assert rows[0]["as_of"] == "2025-01-01"
     assert rows[0]["producer"] == "stranske/Doc-Lineage"
+
+    (docs_dir / sha / "result.json").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "producers": {
+                    "dl": {"status": "ok", "fact_count": 2, "message": None},
+                    "imi": {"status": "ok", "fact_count": 1, "message": None},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    documents = [
+        {
+            "sha256": sha,
+            "paths": ["memo.pdf"],
+            "entity_ref": "fund:alpha",
+            "fund_basis": "manager_folder",
+            "as_of": "2025-01-01",
+            "as_of_basis": "filename",
+            "status": "ok",
+        }
+    ]
+    assert scan.count(rows, set(), documents) == (0, 0, 1, 0)
+    _, errors_path = scan.write_detail(tmp_path / "scan-detail.csv", rows, documents)
+    error_rows = _read_csv(errors_path)
+    assert len(error_rows) == 1
+    assert error_rows[0]["document_sha256"] == sha
+    assert error_rows[0]["producer"] == "imi"
+    assert error_rows[0]["status"] == "error"
+    assert "schema_version" in error_rows[0]["message"]

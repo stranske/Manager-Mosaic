@@ -108,6 +108,24 @@ def _run_worker(
     return completed.returncode, stderr, last_line
 
 
+def _excluded_roots(
+    manager_path: Path,
+    output_path: Path,
+    exclude_dir: Path | None,
+) -> tuple[Path, ...]:
+    targets = [output_path]
+    if exclude_dir is not None:
+        targets.append(exclude_dir.expanduser().resolve())
+    excluded: list[Path] = []
+    for target in targets:
+        if target == manager_path:
+            excluded.append(target / _DOCUMENTS_DIR)
+            excluded.append(target / "managers")
+        elif target.is_relative_to(manager_path):
+            excluded.append(target)
+    return tuple(excluded)
+
+
 def extract_folder(
     manager_dir: Path,
     out_dir: Path,
@@ -115,10 +133,16 @@ def extract_folder(
     fund_map: dict[str, Any] | None = None,
     workers: int | None = None,
     timeout_seconds: int = 300,
+    exclude_dir: Path | None = None,
 ) -> dict[str, int]:
     manager_path = manager_dir.expanduser().resolve()
     output_path = out_dir.expanduser().resolve()
-    pdfs = find_pdfs(manager_path)
+    excluded = _excluded_roots(manager_path, output_path, exclude_dir)
+    pdfs = [
+        pdf
+        for pdf in find_pdfs(manager_path)
+        if not any(pdf.is_relative_to(excluded_root) for excluded_root in excluded)
+    ]
     if not pdfs:
         raise FileNotFoundError(f"no PDF files under {manager_path}")
 

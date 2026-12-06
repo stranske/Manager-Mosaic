@@ -275,7 +275,8 @@ def run_manager(
     return run_summary
 
 
-def _tree_manager_dirs(root: Path) -> list[Path]:
+def _tree_manager_dirs(root: Path, *, exclude: Path | None = None) -> list[Path]:
+    resolved_exclude = exclude.expanduser().resolve() if exclude is not None else None
     return sorted(
         entry
         for entry in root.iterdir()
@@ -283,7 +284,12 @@ def _tree_manager_dirs(root: Path) -> list[Path]:
         and not entry.is_symlink()
         and not entry.name.startswith(".")
         and not entry.name.startswith("~$")
+        and (resolved_exclude is None or entry.resolve() != resolved_exclude)
     )
+
+
+def _split_paths(value: str) -> list[str]:
+    return [part for part in value.split("; ") if part]
 
 
 def run_scan(
@@ -299,57 +305,94 @@ def run_scan(
     target_path = target_dir.expanduser().resolve()
     output_path = out_dir.expanduser().resolve()
     if tree:
-        manager_dirs = _tree_manager_dirs(target_path)
+        manager_dirs = _tree_manager_dirs(target_path, exclude=output_path)
         if not manager_dirs:
             raise FileNotFoundError(f"no manager subfolders under {target_path}")
     else:
         manager_dirs = [target_path]
 
-    merged_docs: dict[str, dict[str, Any]] = {}
+    merged_docs: dict[tuple[str, str], dict[str, Any]] = {}
+    rows_by_key: dict[tuple[str, str, str], scan.StatementRow] = {}
+    errors_by_key: dict[tuple[str, str, str, str, str], dict[str, str]] = {}
+
     for manager_path in manager_dirs:
+        manager_out = (output_path / "managers" / manager_path.name) if tree else output_path
         try:
             extract_folder(
                 manager_path,
-                output_path,
+                manager_out,
                 fund_map=fund_map,
                 workers=workers,
                 timeout_seconds=timeout_seconds,
+                exclude_dir=output_path,
             )
         except FileNotFoundError:
             if tree:
                 continue
             raise
-        records = json.loads((output_path / "documents.json").read_text(encoding="utf-8"))
-        for record in records:
+        raw_records = json.loads((manager_out / "documents.json").read_text(encoding="utf-8"))
+        manager_records: list[dict[str, Any]] = []
+        for record in raw_records:
             sha = str(record["sha256"])
+            entity_ref = str(record.get("entity_ref", ""))
             rel_paths = (
-                [f"{manager_path.name}/{path}" for path in record["paths"]]
+                [str(Path(manager_path.name) / path) for path in record["paths"]]
                 if tree
                 else list(record["paths"])
             )
-            if sha in merged_docs:
-                combined_paths = sorted(set(merged_docs[sha]["paths"]) | set(rel_paths))
-                merged_docs[sha] = {**record, "paths": combined_paths}
+            normalized_record = {**record, "paths": sorted(set(rel_paths))}
+            manager_records.append(normalized_record)
+            doc_key = (entity_ref, sha)
+            if doc_key in merged_docs:
+                combined_paths = sorted(set(merged_docs[doc_key]["paths"]) | set(rel_paths))
+                merged_docs[doc_key] = {**merged_docs[doc_key], "paths": combined_paths}
             else:
-                merged_docs[sha] = {**record, "paths": sorted(set(rel_paths))}
+                merged_docs[doc_key] = normalized_record
+
+        manager_docs_dir = manager_out / "documents"
+        ok_doc_ids = {
+            f"document:{doc['sha256']}" for doc in manager_records if doc.get("status") == "ok"
+        }
+        for row in scan.statements(manager_docs_dir):
+            if row["document_id"] not in ok_doc_ids:
+                continue
+            row_key = (row["entity_ref"], row["document_id"], row["producer"])
+            rows_by_key.setdefault(row_key, row)
+
+        for err in scan.collect_errors(manager_docs_dir, manager_records):
+            err_key = (
+                err["entity_ref"],
+                err["document_sha256"],
+                err["producer"],
+                err["status"],
+                err["message"],
+            )
+            if err_key in errors_by_key:
+                existing_paths = set(_split_paths(errors_by_key[err_key]["paths"]))
+                incoming_paths = set(_split_paths(err["paths"]))
+                errors_by_key[err_key] = {
+                    **errors_by_key[err_key],
+                    "paths": "; ".join(sorted(existing_paths | incoming_paths)),
+                }
+            else:
+                errors_by_key[err_key] = err
 
     if not merged_docs:
         raise FileNotFoundError(f"no PDF files under {target_path}")
 
-    documents = [merged_docs[sha] for sha in sorted(merged_docs)]
+    documents = [merged_docs[key] for key in sorted(merged_docs)]
+    output_path.mkdir(parents=True, exist_ok=True)
     (output_path / "documents.json").write_text(
         json.dumps(documents, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
 
-    documents_dir = output_path / "documents"
-    ok_doc_ids = {f"document:{doc['sha256']}" for doc in documents if doc.get("status") == "ok"}
-    rows = [row for row in scan.statements(documents_dir) if row["document_id"] in ok_doc_ids]
+    rows = [rows_by_key[key] for key in sorted(rows_by_key)]
+    errors = [errors_by_key[key] for key in sorted(errors_by_key)]
     no_text_layer = {
         str(doc["sha256"]) for doc in documents if doc.get("status") == "no_text_layer"
     }
     n, d, m, k = scan.count(rows, no_text_layer, documents)
-    errors = scan.collect_errors(documents_dir, documents)
     detail_path, errors_path = scan.write_detail(
         output_path / "scan-detail.csv",
         rows,

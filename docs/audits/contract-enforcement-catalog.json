@@ -1181,6 +1181,118 @@
       "probe_name": "test_empty_folder_exits_2"
     },
     {
+      "source": "src/manager_mosaic/run.py:run_scan",
+      "classification": "already-correct",
+      "rule": "Runs extract_folder per manager for single-folder or tree scans, aggregates statements and errors, and writes scan-detail.csv and scan-errors.csv.",
+      "issues": [
+        218
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Cross-document fee scan (#218): aggregates extracted management-fee statements across a manager folder or tree without importing or rendering; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_tree_mode_treats_each_subfolder_as_a_manager"
+    },
+    {
+      "source": "src/manager_mosaic/scan.py:StatementRow",
+      "classification": "already-correct",
+      "rule": "TypedDict shape for one producer management-fee statement per (entity_ref, document_id, producer).",
+      "issues": [
+        218
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Cross-document fee scan (#218): aggregates extracted management-fee statements across a manager folder or tree without importing or rendering; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_statements_skips_invalid_facts_and_rounds_stepped_values"
+    },
+    {
+      "source": "src/manager_mosaic/scan.py:statements",
+      "classification": "already-correct",
+      "rule": "Reads validated management-fee statements from documents/<sha256>/{dl,imi}/facts.json ordered by step and rounded to 10 decimals.",
+      "issues": [
+        218
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Cross-document fee scan (#218): aggregates extracted management-fee statements across a manager folder or tree without importing or rendering; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_statements_skips_invalid_facts_and_rounds_stepped_values"
+    },
+    {
+      "source": "src/manager_mosaic/scan.py:count",
+      "classification": "already-correct",
+      "rule": "Computes (N, D, M, K) cross-document fee disagreement counts without attributing same-document producer splits to D.",
+      "issues": [
+        218
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Cross-document fee scan (#218): aggregates extracted management-fee statements across a manager folder or tree without importing or rendering; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_same_document_producer_disagreement_does_not_add_to_d"
+    },
+    {
+      "source": "src/manager_mosaic/scan.py:format_line",
+      "classification": "already-correct",
+      "rule": "Formats the exact single-line stdout summary for mosaic-run --scan.",
+      "issues": [
+        218
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Cross-document fee scan (#218): aggregates extracted management-fee statements across a manager folder or tree without importing or rendering; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_committed_real_memo_fixtures_produce_expected_scan_line"
+    },
+    {
+      "source": "src/manager_mosaic/scan.py:collect_errors",
+      "classification": "already-correct",
+      "rule": "Collects timeout, worker_crash, error, entity_ref_mismatch, and malformed producer fact-file diagnostics for scan-errors.csv.",
+      "issues": [
+        218
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Cross-document fee scan (#218): aggregates extracted management-fee statements across a manager folder or tree without importing or rendering; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_scan_errors_csv_records_all_error_types"
+    },
+    {
+      "source": "src/manager_mosaic/scan.py:write_detail",
+      "classification": "already-correct",
+      "rule": "Writes scan-detail.csv (one row per document/producer statement plus fee-less documents) and scan-errors.csv.",
+      "issues": [
+        218
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Cross-document fee scan (#218): aggregates extracted management-fee statements across a manager folder or tree without importing or rendering; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_committed_real_memo_fixtures_produce_expected_scan_line"
+    },
+    {
       "source": "src/manager_mosaic/importer.py:FactFileError",
       "classification": "already-correct",
       "rule": "Run-folder fact-set/v1 validation refusal error naming the input file and variable_id.",

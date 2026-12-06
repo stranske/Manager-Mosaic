@@ -191,21 +191,30 @@ def count(
     - ``M``: distinct PDFs (by SHA-256) opened.
     - ``K``: subset of ``M`` with status ``no_text_layer``.
     """
-    by_entity: dict[str, dict[str, set[tuple[float, ...]]]] = {}
+    by_entity_doc: dict[str, dict[str, set[tuple[float, ...]]]] = {}
+    by_entity_producer_doc: dict[str, dict[str, dict[str, set[tuple[float, ...]]]]] = {}
     for row in rows:
         entity_ref = str(row["entity_ref"])
         document_id = str(row["document_id"])
+        producer = str(row.get("producer", ""))
         values = _normalize_values(row["values"])
-        by_entity.setdefault(entity_ref, {}).setdefault(document_id, set()).add(values)
+        by_entity_doc.setdefault(entity_ref, {}).setdefault(document_id, set()).add(values)
+        by_entity_producer_doc.setdefault(entity_ref, {}).setdefault(producer, {}).setdefault(
+            document_id, set()
+        ).add(values)
 
     multi_doc_entities = 0
     disagreeing_entities = 0
-    for by_doc in by_entity.values():
+    for entity_ref, by_doc in by_entity_doc.items():
         if len(by_doc) < 2:
             continue
         multi_doc_entities += 1
-        per_doc_value_sets = {frozenset(value_set) for value_set in by_doc.values()}
-        if len(per_doc_value_sets) > 1:
+        producer_disagrees_across_docs = any(
+            len(prod_docs) >= 2 and not set.intersection(*prod_docs.values())
+            for prod_docs in by_entity_producer_doc[entity_ref].values()
+        )
+        common_values = set.intersection(*by_doc.values())
+        if producer_disagrees_across_docs or not common_values:
             disagreeing_entities += 1
 
     total_docs, doc_shas = _document_shas(documents)
@@ -352,19 +361,33 @@ def write_detail(
         errors_path = target / "scan-errors.csv"
     detail_path.parent.mkdir(parents=True, exist_ok=True)
 
-    rows_by_sha: dict[str, list[Mapping[str, Any]]] = {}
-    for row in rows:
+    rows_by_sha: dict[str, list[tuple[int, Mapping[str, Any]]]] = {}
+    for idx, row in enumerate(rows):
         sha = _doc_sha(str(row["document_id"]))
-        rows_by_sha.setdefault(sha, []).append(row)
+        rows_by_sha.setdefault(sha, []).append((idx, row))
 
-    detail_records: list[dict[str, str]] = []
-    seen_shas: set[str] = set()
+    sha_doc_counts: dict[str, int] = {}
     for doc in documents:
         sha = str(doc["sha256"])
-        seen_shas.add(sha)
+        sha_doc_counts[sha] = sha_doc_counts.get(sha, 0) + 1
+
+    detail_records: list[dict[str, str]] = []
+    emitted_row_indices: set[int] = set()
+    for doc in documents:
+        sha = str(doc["sha256"])
+        doc_entity_ref = str(doc.get("entity_ref", ""))
+        candidates = rows_by_sha.get(sha, [])
+        if sha_doc_counts[sha] > 1 and doc_entity_ref:
+            matched = [
+                (idx, row)
+                for idx, row in candidates
+                if str(row.get("entity_ref", "")) == doc_entity_ref
+            ]
+        else:
+            matched = candidates
         doc_rows = sorted(
-            rows_by_sha.get(sha, []),
-            key=lambda item: (str(item["entity_ref"]), str(item["producer"])),
+            matched,
+            key=lambda item: (str(item[1]["entity_ref"]), str(item[1]["producer"])),
         )
         fund_basis = str(doc.get("fund_basis", ""))
         paths = _format_paths(doc.get("paths", []))
@@ -373,7 +396,7 @@ def write_detail(
         if not doc_rows:
             detail_records.append(
                 {
-                    "entity_ref": str(doc.get("entity_ref", "")),
+                    "entity_ref": doc_entity_ref,
                     "fund_basis": fund_basis,
                     "document_sha256": sha,
                     "paths": paths,
@@ -385,11 +408,12 @@ def write_detail(
                 }
             )
             continue
-        for row in doc_rows:
+        for idx, row in doc_rows:
+            emitted_row_indices.add(idx)
             values = list(_normalize_values(row["values"]))
             detail_records.append(
                 {
-                    "entity_ref": str(row.get("entity_ref") or doc.get("entity_ref", "")),
+                    "entity_ref": str(row.get("entity_ref") or doc_entity_ref),
                     "fund_basis": fund_basis,
                     "document_sha256": sha,
                     "paths": paths,
@@ -401,11 +425,12 @@ def write_detail(
                 }
             )
 
-    for sha, doc_rows in sorted(rows_by_sha.items()):
-        if sha in seen_shas:
+    for sha, indexed_rows in sorted(rows_by_sha.items()):
+        unseen = [(idx, row) for idx, row in indexed_rows if idx not in emitted_row_indices]
+        if not unseen:
             continue
-        for row in sorted(
-            doc_rows, key=lambda item: (str(item["entity_ref"]), str(item["producer"]))
+        for _, row in sorted(
+            unseen, key=lambda item: (str(item[1]["entity_ref"]), str(item[1]["producer"]))
         ):
             values = list(_normalize_values(row["values"]))
             detail_records.append(
