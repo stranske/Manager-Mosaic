@@ -151,9 +151,11 @@ def make_wheels_offline(wheelhouse: Path) -> list[str]:
                 data = new
             elif info.filename == record_name:
                 record = [
-                    f"{metadata_name},{_record_hash(new)},{len(new)}"
-                    if row.split(",", 1)[0] == metadata_name
-                    else row
+                    (
+                        f"{metadata_name},{_record_hash(new)},{len(new)}"
+                        if row.split(",", 1)[0] == metadata_name
+                        else row
+                    )
                     for row in data.decode("utf-8").splitlines()
                 ]
                 data = ("\n".join(record) + "\n").encode("utf-8")
