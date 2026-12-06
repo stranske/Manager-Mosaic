@@ -482,6 +482,53 @@ def test_output_folder_inside_scan_root_is_not_rediscovered(
     assert all("mosaic-scan-run" not in row["paths"] for row in single_detail)
 
 
+def test_tree_output_nested_inside_manager_folder_is_not_rediscovered(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "Managers"
+    alpha = root / "Alpha"
+    beta = root / "Beta"
+    alpha.mkdir(parents=True)
+    beta.mkdir(parents=True)
+    (alpha / "alpha-2025-01-01.pdf").write_bytes(_text_pdf("Alpha memo 1"))
+    (alpha / "alpha-2025-02-01.pdf").write_bytes(_text_pdf("Alpha memo 2"))
+    (beta / "beta-2025-01-01.pdf").write_bytes(_text_pdf("Beta memo 1"))
+    _install_fake_worker(
+        monkeypatch,
+        {
+            "alpha-2025-01-01.pdf": [0.015],
+            "alpha-2025-02-01.pdf": [0.0175],
+            "beta-2025-01-01.pdf": [0.02],
+        },
+    )
+
+    nested_out = beta / "nested-scan-run"
+    expected_line = (
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 3; "
+        "skipped without a text layer: 0"
+    )
+    assert main(["--scan", "--tree", str(root), "--output", str(nested_out)]) == 0
+    first_out = capsys.readouterr().out
+    assert first_out.splitlines() == [expected_line]
+
+    assert main(["--scan", "--tree", str(root), "--output", str(nested_out)]) == 0
+    second_out = capsys.readouterr().out
+    assert second_out == first_out
+    assert second_out.splitlines() == [expected_line]
+
+    detail = _read_csv(nested_out / "scan-detail.csv")
+    assert len(detail) == 3
+    assert {row["entity_ref"] for row in detail} == {"fund:alpha", "fund:beta"}
+    assert all("nested-scan-run" not in row["paths"] for row in detail)
+    beta_rows = [row for row in detail if row["entity_ref"] == "fund:beta"]
+    assert len(beta_rows) == 1
+    assert beta_rows[0]["paths"] == str(Path("Beta") / "beta-2025-01-01.pdf")
+
+
 def test_tree_mode_preserves_each_managers_association_with_shared_pdf(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
