@@ -79,6 +79,56 @@ def smoke_env(cache_dir: Path, extra: dict[str, str] | None = None) -> dict[str,
     return env
 
 
+# A raw-socket connection that ignores proxy variables; must fail once the firewall blocks.
+PROBE_HOST = ("pypi.org", 443)
+PROBE_CODE = "import socket; socket.create_connection(" + repr(PROBE_HOST) + ", timeout=10).close()"
+RULE_PREFIX = "mosaic-offline-smoke"
+
+
+def block_rule_commands(program: Path, index: int) -> list[str]:
+    """Return the ``netsh`` command that blocks every outbound connection of ``program``."""
+    return [
+        "netsh",
+        "advfirewall",
+        "firewall",
+        "add",
+        "rule",
+        f"name={RULE_PREFIX}-{index}",
+        "dir=out",
+        "action=block",
+        f"program={program}",
+        "enable=yes",
+    ]
+
+
+def block_network(programs: Sequence[Path]) -> None:
+    """Turn the Windows firewall on and block outbound traffic for each program."""
+    _run(["netsh", "advfirewall", "set", "allprofiles", "state", "on"], dict(os.environ))
+    for index, program in enumerate(dict.fromkeys(p.resolve() for p in programs)):
+        _run(block_rule_commands(program, index), dict(os.environ))
+
+
+def git_programs() -> list[Path]:
+    git = shutil.which("git")
+    if git is None:
+        return []
+    exec_path = subprocess.run(
+        [git, "--exec-path"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    programs = [Path(git)]
+    for name in ("git-remote-https.exe", "git-remote-http.exe", "git.exe"):
+        if exec_path and (Path(exec_path) / name).exists():
+            programs.append(Path(exec_path) / name)
+    return programs
+
+
+def can_connect(python: str, env: dict[str, str]) -> bool:
+    completed = subprocess.run(
+        [python, "-c", PROBE_CODE], capture_output=True, text=True, env=env, check=False
+    )
+    return completed.returncode == 0
+
+
 def route_a_commands(python: str, venv_dir: Path, wheelhouse: Path) -> list[list[str]]:
     venv_python = venv_dir / "Scripts" / "python.exe"
     if os.name != "nt":
@@ -164,11 +214,30 @@ def _unzip(zip_path: Path, dest: Path) -> Path:
     return dest
 
 
-def run_smoke(bundle: Path, portable: Path) -> dict[str, str]:
+def run_smoke(bundle: Path, portable: Path, firewall: bool = False) -> dict[str, str]:
+    """Run routes A, B and P; with ``firewall``, first block every interpreter's network.
+
+    The blocked interpreters are the build interpreter (routes A and B; a venv's
+    ``python.exe`` on Windows starts it), the portable ``python.exe`` and Git. Each is then
+    shown to be unable to open a raw socket, after the build interpreter has shown it could.
+    """
     results: dict[str, str] = {}
     with tempfile.TemporaryDirectory(prefix="mosaic-offline-smoke-") as tmp:
         root = Path(tmp)
         inputs = build_manager_folder(root / "input")
+        unzipped_p = _unzip(portable, root / "route-p" / "unzipped")
+        portable_python = unzipped_p / "portable" / "python" / "python.exe"
+        if firewall:
+            if not can_connect(sys.executable, dict(os.environ)):
+                raise RuntimeError(
+                    f"control: {sys.executable} cannot reach {PROBE_HOST} before the block"
+                )
+            base = Path(getattr(sys, "_base_executable", sys.executable))
+            block_network([Path(sys.executable), base, portable_python, *git_programs()])
+            for python in (sys.executable, str(portable_python)):
+                if can_connect(python, dict(os.environ)):
+                    raise RuntimeError(f"{python} still reaches {PROBE_HOST} after the block")
+            results["network"] = f"blocked: {PROBE_HOST[0]}:{PROBE_HOST[1]} unreachable"
 
         work = root / "route-a"
         wheelhouse = _unzip(bundle, work / "unzipped") / "wheelhouse"
@@ -176,6 +245,8 @@ def run_smoke(bundle: Path, portable: Path) -> dict[str, str]:
         commands = route_a_commands(sys.executable, work / "mosaic-env", wheelhouse)
         for command in commands:
             _run(command, env)
+        if firewall and can_connect(commands[1][0], dict(os.environ)):
+            raise RuntimeError(f"{commands[1][0]} still reaches {PROBE_HOST} after the block")
         results["A"] = _scan(commands[1][0], work, inputs, env)
 
         work = root / "route-b"
@@ -187,8 +258,6 @@ def run_smoke(bundle: Path, portable: Path) -> dict[str, str]:
         results["B"] = _scan(sys.executable, work, inputs, env)
 
         work = root / "route-p"
-        unzipped = _unzip(portable, work / "unzipped")
-        portable_python = unzipped / "portable" / "python" / "python.exe"
         results["P"] = _scan(str(portable_python), work, inputs, smoke_env(root / "pip-cache-p"))
     return results
 
@@ -202,6 +271,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Portable zip (defaults to the mosaic-portable-* zip beside --bundle).",
     )
+    parser.add_argument(
+        "--block-network",
+        action="store_true",
+        help="Windows only: block the interpreters' and Git's outbound traffic with the "
+        "firewall and prove it before installing (needs administrator rights).",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
     bundle = args.bundle.resolve()
     portable = (
@@ -211,11 +286,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     try:
-        results = run_smoke(bundle, portable)
+        results = run_smoke(bundle, portable, firewall=args.block_network)
     except (RuntimeError, OSError) as exc:
         print(f"smoke failed: {exc}")
         return 1
 
+    if "network" in results:
+        print(f"network {results['network']}")
     failed = False
     for route in ("P", "A", "B"):
         line = results[route]

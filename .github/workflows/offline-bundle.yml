@@ -51,7 +51,7 @@ jobs:
         run: |
           set -o pipefail
           echo "### Smoke (Python ${{ matrix.python-version }})" >> "$GITHUB_STEP_SUMMARY"
-          python scripts/offline_smoke.py \
+          python scripts/offline_smoke.py --block-network \
             --bundle "dist/mosaic-offline-${{ steps.tag.outputs.tag }}-win_amd64.zip" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 

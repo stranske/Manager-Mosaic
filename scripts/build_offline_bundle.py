@@ -98,8 +98,10 @@ def offline_metadata(text: str, versions: dict[str, str]) -> tuple[str, list[str
 
     pip follows a direct URL in a wheel's metadata instead of using ``--find-links``, so a
     wheel that keeps one needs Git and the network to install. Returns the new metadata
-    text and one ``old -> new`` line per rewritten requirement; names with no wheel in
-    ``versions`` are left unchanged.
+    text and one ``old -> new`` line per rewritten requirement. A name with no wheel in
+    ``versions`` is left unchanged and reported as ``kept (no wheel built): <line>``; it can
+    only belong to an extra that the bundle does not install, which the smoke test proves by
+    installing with the network blocked.
     """
     changes: list[str] = []
     lines = text.split("\n")
@@ -109,6 +111,7 @@ def offline_metadata(text: str, versions: dict[str, str]) -> tuple[str, list[str
             continue
         version = versions.get(normalize_name(match["name"]))
         if version is None:
+            changes.append(f"kept (no wheel built): {line.rstrip()}")
             continue
         new = f"Requires-Dist: {match['name']}{match['extras'] or ''}=={version}{match['rest']}"
         changes.append(f"{line.rstrip()} -> {new}")
@@ -141,7 +144,8 @@ def make_wheels_offline(wheelhouse: Path) -> list[str]:
             continue
         old = {i.filename: d for i, d in items}[metadata_name]
         new_text, changes = offline_metadata(old.decode("utf-8"), versions)
-        if not changes:
+        if new_text == old.decode("utf-8"):
+            provenance.extend(f"{wheel.name}: {change}" for change in changes)
             continue
         new = new_text.encode("utf-8")
         record_name = metadata_name.rsplit("/", 1)[0] + "/RECORD"
@@ -234,7 +238,8 @@ def build(out_dir: Path) -> int:
     provenance = make_wheels_offline(wheelhouse)
     if provenance:
         (wheelhouse / "PROVENANCE.txt").write_text(
-            "Direct-URL requirements pinned to the wheel built from that URL:\n"
+            "Direct-URL requirements pinned to the wheel built from that URL"
+            " (or kept when no wheel was built for them):\n"
             + "".join(f"{line}\n" for line in provenance),
             encoding="utf-8",
         )

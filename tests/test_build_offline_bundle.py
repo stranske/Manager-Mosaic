@@ -142,7 +142,11 @@ def test_wheels_lose_direct_url_requirements(tmp_path: Path) -> None:
 
     changes = build_offline_bundle.make_wheels_offline(tmp_path)
 
-    assert len(changes) == 2
+    assert len(changes) == 3
+    assert [c for c in changes if "kept (no wheel built)" in c] == [
+        f"{wheel.name}: kept (no wheel built): "
+        "Requires-Dist: other @ git+https://example.invalid/other.git"
+    ]
     with zipfile.ZipFile(wheel) as archive:
         new = archive.read("inv_man_intake-0.1.0.dist-info/METADATA")
         record = archive.read("inv_man_intake-0.1.0.dist-info/RECORD").decode()
