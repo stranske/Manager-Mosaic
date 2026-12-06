@@ -276,7 +276,13 @@ def run_manager(
 
 
 def _tree_manager_dirs(root: Path, *, exclude: Path | None = None) -> list[Path]:
-    resolved_exclude = exclude.expanduser().resolve() if exclude is not None else None
+    resolved_root = root.expanduser().resolve()
+    excluded: set[Path] = set()
+    if exclude is not None:
+        resolved_exclude = exclude.expanduser().resolve()
+        excluded.add(resolved_exclude)
+        if resolved_exclude == resolved_root:
+            excluded.add(resolved_exclude / "managers")
     return sorted(
         entry
         for entry in root.iterdir()
@@ -284,7 +290,7 @@ def _tree_manager_dirs(root: Path, *, exclude: Path | None = None) -> list[Path]
         and not entry.is_symlink()
         and not entry.name.startswith(".")
         and not entry.name.startswith("~$")
-        and (resolved_exclude is None or entry.resolve() != resolved_exclude)
+        and entry.resolve() not in excluded
     )
 
 
