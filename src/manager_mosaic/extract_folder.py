@@ -116,11 +116,24 @@ def _run_worker(
     return completed.returncode, stderr, last_line
 
 
+def _is_regular_file(path: Path) -> bool:
+    return not path.is_symlink() and path.is_file()
+
+
+def _validate_regular_output_file(path: Path) -> None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"output file path is not a regular file: {path}")
+
+
 def _is_generated_dir(path: Path) -> bool:
-    return (path / _EXTRACT_OUTPUT_MARKER).is_file() or (path / _SCAN_OUTPUT_MARKER).is_file()
+    return _is_regular_file(path / _EXTRACT_OUTPUT_MARKER) or _is_regular_file(
+        path / _SCAN_OUTPUT_MARKER
+    )
 
 
 def _is_reusable_output_dir(path: Path) -> bool:
+    if path.is_symlink():
+        return False
     if not path.exists():
         return True
     if not path.is_dir():
@@ -164,8 +177,13 @@ def _excluded_roots(
                 raise ValueError(f"output directory ancestor is not a directory: {ancestor}")
             break
     docs_dir = output_path / _DOCUMENTS_DIR
-    if docs_dir.exists() and not docs_dir.is_dir():
+    if docs_dir.is_symlink() or (docs_dir.exists() and not docs_dir.is_dir()):
         raise ValueError(f"output directory subdirectory is not a directory: {docs_dir}")
+    _validate_regular_output_file(output_path / "documents.json")
+    if output_path != manager_path:
+        _validate_regular_output_file(output_path / _EXTRACT_OUTPUT_MARKER)
+    _validate_regular_output_file(docs_dir / _EXTRACT_OUTPUT_MARKER)
+    _validate_regular_output_file(docs_dir / _EXTRACT_OUTPUT_MANIFEST)
     if manager_path.is_relative_to(docs_dir):
         raise ValueError(
             f"output directory {output_path} collides with manager folder {manager_path}"

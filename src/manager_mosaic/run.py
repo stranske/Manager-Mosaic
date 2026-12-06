@@ -285,8 +285,19 @@ def run_manager(
     return run_summary
 
 
+def _is_regular_file(path: Path) -> bool:
+    return not path.is_symlink() and path.is_file()
+
+
+def _validate_regular_output_file(path: Path) -> None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"output file path is not a regular file: {path}")
+
+
 def _is_generated_scan_dir(path: Path) -> bool:
-    return (path / _SCAN_OUTPUT_MARKER).is_file() or (path / _EXTRACT_OUTPUT_MARKER).is_file()
+    return _is_regular_file(path / _SCAN_OUTPUT_MARKER) or _is_regular_file(
+        path / _EXTRACT_OUTPUT_MARKER
+    )
 
 
 def _is_reusable_output_dir(path: Path) -> bool:
@@ -303,7 +314,9 @@ def _is_reusable_output_dir(path: Path) -> bool:
 
 def _write_scan_marker(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
-    (path / _SCAN_OUTPUT_MARKER).write_text("mosaic-scan-output/v1\n", encoding="utf-8")
+    marker = path / _SCAN_OUTPUT_MARKER
+    _validate_regular_output_file(marker)
+    marker.write_text("mosaic-scan-output/v1\n", encoding="utf-8")
 
 
 def _read_manifest_digests(manifest_path: Path) -> dict[str, str]:
@@ -352,7 +365,9 @@ def _write_owned_root_outputs(generated_subdir: Path, output_path: Path) -> None
         dest = output_path / name
         if dest.is_file() and not dest.is_symlink():
             recorded[name] = sha256_file(dest)
-    (generated_subdir / _SCAN_ROOT_MANIFEST).write_text(
+    manifest_path = generated_subdir / _SCAN_ROOT_MANIFEST
+    _validate_regular_output_file(manifest_path)
+    manifest_path.write_text(
         json.dumps({"version": 1, "files": recorded}, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
@@ -403,13 +418,19 @@ def _validate_scan_output_base(target_path: Path, output_path: Path, *, tree: bo
 
 
 def _validate_scan_output_ownership(
+    target_path: Path,
     output_path: Path,
     *,
     tree: bool,
     manager_dirs: Sequence[Path],
 ) -> None:
     generated_subdir = output_path / ("managers" if tree else "documents")
+    if output_path != target_path:
+        _validate_regular_output_file(output_path / _SCAN_OUTPUT_MARKER)
+    _validate_regular_output_file(generated_subdir / _SCAN_ROOT_MANIFEST)
+    _validate_regular_output_file(generated_subdir / _EXTRACT_ROOT_MANIFEST)
     if tree:
+        _validate_regular_output_file(generated_subdir / _SCAN_OUTPUT_MARKER)
         for manager_path in manager_dirs:
             manager_out = output_path / "managers" / manager_path.name
             if manager_out.is_symlink() or (manager_out.exists() and not manager_out.is_dir()):
@@ -417,11 +438,12 @@ def _validate_scan_output_ownership(
             manager_docs = manager_out / "documents"
             if manager_docs.is_symlink() or (manager_docs.exists() and not manager_docs.is_dir()):
                 raise ValueError(f"output path subdirectory is not a directory: {manager_docs}")
-            manager_manifest = manager_out / "documents.json"
-            if manager_manifest.is_symlink() or (
-                manager_manifest.exists() and not manager_manifest.is_file()
-            ):
-                raise ValueError(f"output file path is not a regular file: {manager_manifest}")
+            _validate_regular_output_file(manager_out / "documents.json")
+            _validate_regular_output_file(manager_out / _EXTRACT_OUTPUT_MARKER)
+            _validate_regular_output_file(manager_docs / _EXTRACT_OUTPUT_MARKER)
+            _validate_regular_output_file(manager_docs / _EXTRACT_ROOT_MANIFEST)
+    else:
+        _validate_regular_output_file(generated_subdir / _EXTRACT_OUTPUT_MARKER)
     if not _is_reusable_output_dir(generated_subdir):
         raise ValueError(
             f"output path {output_path} collides with existing folder {generated_subdir}"
@@ -519,6 +541,7 @@ def run_scan(
     _validate_scan_output_base(target_path, output_path, tree=tree)
     manager_dirs = _tree_manager_dirs(target_path, exclude=output_path) if tree else [target_path]
     _validate_scan_output_ownership(
+        target_path,
         output_path,
         tree=tree,
         manager_dirs=manager_dirs if tree else (),

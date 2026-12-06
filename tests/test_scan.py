@@ -2007,3 +2007,114 @@ def test_tree_scan_does_not_silently_skip_manager_on_missing_pdf_during_hashing(
     fail_captured = capsys.readouterr()
     assert fail_captured.out == ""
     assert "vanish.pdf" in fail_captured.err
+
+
+def test_extract_folder_and_scan_reject_symlinked_output_subdirs_manifests_and_markers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    worker_calls: list[str] = []
+
+    def fail_if_called(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        worker_calls.append(command[command.index("--pdf") + 1])
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fail_if_called)
+
+    manager_dir = tmp_path / "Alpha"
+    manager_dir.mkdir()
+    (manager_dir / "memo.pdf").write_bytes(_text_pdf("Alpha memo"))
+
+    # 1. Broken symlink at <output>/documents is rejected by extract_folder before worker dispatch.
+    broken_out = tmp_path / "broken-docs-out"
+    broken_out.mkdir()
+    (broken_out / "documents").symlink_to(tmp_path / "does-not-exist")
+    with pytest.raises(ValueError, match="not a directory"):
+        extract_folder_module.extract_folder(manager_dir, broken_out)
+
+    # 2. Directory symlink at <output>/documents is rejected without writing into its target.
+    real_target_dir = tmp_path / "external-target-dir"
+    real_target_dir.mkdir()
+    dir_link_out = tmp_path / "dir-link-docs-out"
+    dir_link_out.mkdir()
+    (dir_link_out / "documents").symlink_to(real_target_dir)
+    with pytest.raises(ValueError, match="not a directory"):
+        extract_folder_module.extract_folder(manager_dir, dir_link_out)
+    assert list(real_target_dir.iterdir()) == []
+
+    # 3. Symlink or directory at <output>/documents.json is rejected by extract_folder up front.
+    outside_file = tmp_path / "outside.json"
+    outside_file.write_text('{"keep": true}\n', encoding="utf-8")
+    file_link_out = tmp_path / "manifest-link-out"
+    file_link_out.mkdir()
+    (file_link_out / "documents.json").symlink_to(outside_file)
+    with pytest.raises(ValueError, match="not a regular file"):
+        extract_folder_module.extract_folder(manager_dir, file_link_out)
+    assert outside_file.read_text(encoding="utf-8") == '{"keep": true}\n'
+
+    manifest_dir_out = tmp_path / "manifest-dir-out"
+    (manifest_dir_out / "documents.json").mkdir(parents=True)
+    with pytest.raises(ValueError, match="not a regular file"):
+        extract_folder_module.extract_folder(manager_dir, manifest_dir_out)
+
+    # 4. Symlinked ownership marker or manifest inside <output>/documents is rejected by run_scan.
+    marker_target = tmp_path / "marker-target.txt"
+    marker_target.write_text("do-not-overwrite\n", encoding="utf-8")
+    marker_link_out = tmp_path / "marker-link-out"
+    (marker_link_out / "documents").mkdir(parents=True)
+    (marker_link_out / "documents" / ".mosaic-extract-output").symlink_to(marker_target)
+    assert main(["--scan", str(manager_dir), "--output", str(marker_link_out)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a regular file" in captured.err.lower()
+    assert marker_target.read_text(encoding="utf-8") == "do-not-overwrite\n"
+
+    manifest_link_scan = tmp_path / "scan-manifest-link-out"
+    (manifest_link_scan / "documents").mkdir(parents=True)
+    (manifest_link_scan / "documents" / ".mosaic-extract-output").write_text(
+        "mosaic-extract-output/v1\n", encoding="utf-8"
+    )
+    (manifest_link_scan / "documents" / ".mosaic-scan-outputs.json").symlink_to(marker_target)
+    assert main(["--scan", str(manager_dir), "--output", str(manifest_link_scan)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a regular file" in captured.err.lower()
+    assert marker_target.read_text(encoding="utf-8") == "do-not-overwrite\n"
+
+    # 5. Tree mode rejects symlinked managers/.mosaic-scan-output before extraction.
+    tree_root = tmp_path / "TreeRoot"
+    (tree_root / "Alpha").mkdir(parents=True)
+    (tree_root / "Alpha" / "memo.pdf").write_bytes(_text_pdf("Tree alpha"))
+    tree_marker_out = tmp_path / "tree-marker-out"
+    (tree_marker_out / "managers").mkdir(parents=True)
+    (tree_marker_out / "managers" / ".mosaic-scan-output").symlink_to(marker_target)
+    assert main(["--scan", "--tree", str(tree_root), "--output", str(tree_marker_out)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a regular file" in captured.err.lower()
+    assert marker_target.read_text(encoding="utf-8") == "do-not-overwrite\n"
+
+    # 6. Malformed or wrong-version .mosaic-scan-outputs.json refuses to overwrite root report files.
+    corrupt_inplace = tmp_path / "CorruptInplace"
+    (corrupt_inplace / "documents").mkdir(parents=True)
+    (corrupt_inplace / "memo.pdf").write_bytes(_text_pdf("Corrupt memo"))
+    (corrupt_inplace / "documents" / ".mosaic-extract-output").write_text(
+        "mosaic-extract-output/v1\n", encoding="utf-8"
+    )
+    (corrupt_inplace / "scan-detail.csv").write_text("user-owned\n", encoding="utf-8")
+    for raw_manifest in (
+        "{not-json",
+        json.dumps({"version": 99, "files": {}}),
+        json.dumps({"version": 1, "files": []}),
+    ):
+        (corrupt_inplace / "documents" / ".mosaic-scan-outputs.json").write_text(
+            raw_manifest, encoding="utf-8"
+        )
+        assert main(["--scan", str(corrupt_inplace), "--output", str(corrupt_inplace)]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "collides" in captured.err.lower()
+
+    assert worker_calls == []
