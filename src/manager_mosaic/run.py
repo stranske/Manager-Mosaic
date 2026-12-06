@@ -305,12 +305,14 @@ def _validate_scan_output(target_path: Path, output_path: Path, *, tree: bool) -
             if not ancestor.is_dir():
                 raise ValueError(f"output path ancestor is not a directory: {ancestor}")
             break
+    generated_subdir = output_path / ("managers" if tree else "documents")
+    if generated_subdir.exists() and not generated_subdir.is_dir():
+        raise ValueError(f"output path subdirectory is not a directory: {generated_subdir}")
     if tree and target_path.is_relative_to(output_path / "managers"):
         raise ValueError(f"output path {output_path} collides with scan target {target_path}")
     if not tree and target_path.is_relative_to(output_path / "documents"):
         raise ValueError(f"output path {output_path} collides with scan target {target_path}")
     if output_path == target_path:
-        generated_subdir = output_path / ("managers" if tree else "documents")
         if not _is_reusable_output_dir(generated_subdir):
             raise ValueError(
                 f"output path {output_path} collides with existing folder {generated_subdir}"
@@ -404,6 +406,13 @@ def run_scan(
         manager_dirs = _tree_manager_dirs(target_path, exclude=output_path)
         if not manager_dirs:
             raise FileNotFoundError(f"no manager subfolders under {target_path}")
+        for manager_path in manager_dirs:
+            manager_out = output_path / "managers" / manager_path.name
+            if manager_out.exists() and not manager_out.is_dir():
+                raise ValueError(f"output path subdirectory is not a directory: {manager_out}")
+            manager_docs = manager_out / "documents"
+            if manager_docs.exists() and not manager_docs.is_dir():
+                raise ValueError(f"output path subdirectory is not a directory: {manager_docs}")
         default_entity_refs = _manager_default_entity_refs(manager_dirs)
     else:
         manager_dirs = [target_path]

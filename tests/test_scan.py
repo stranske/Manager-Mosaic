@@ -1585,3 +1585,132 @@ def test_scan_rejects_invalid_fund_map_and_documents_ancestor_collision(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "collides" in captured.err.lower()
+
+
+def test_scan_and_extract_folder_reject_file_collisions_for_output_subdirs(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    (manager_dir / "memo.pdf").write_bytes(_text_pdf("Memo text"))
+
+    # Non-tree scan: <output>/documents is a regular file.
+    out_docs_file = tmp_path / "out-docs-file"
+    out_docs_file.mkdir()
+    (out_docs_file / "documents").write_text("not a directory", encoding="utf-8")
+    assert main(["--scan", str(manager_dir), "--output", str(out_docs_file)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a directory" in captured.err.lower()
+
+    # Tree scan: <output>/managers is a regular file.
+    tree_root = tmp_path / "tree"
+    (tree_root / "Alpha").mkdir(parents=True)
+    (tree_root / "Beta").mkdir(parents=True)
+    (tree_root / "Alpha" / "a.pdf").write_bytes(_text_pdf("Alpha memo"))
+    (tree_root / "Beta" / "b.pdf").write_bytes(_text_pdf("Beta memo"))
+
+    out_mgrs_file = tmp_path / "out-mgrs-file"
+    out_mgrs_file.mkdir()
+    (out_mgrs_file / "managers").write_text("not a directory", encoding="utf-8")
+    assert main(["--scan", "--tree", str(tree_root), "--output", str(out_mgrs_file)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a directory" in captured.err.lower()
+
+    # Tree scan: <output>/managers/Beta is a regular file -> fails fast before extracting Alpha.
+    out_beta_file = tmp_path / "out-beta-file"
+    (out_beta_file / "managers").mkdir(parents=True)
+    (out_beta_file / "managers" / "Beta").write_text("not a directory", encoding="utf-8")
+    assert main(["--scan", "--tree", str(tree_root), "--output", str(out_beta_file)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a directory" in captured.err.lower()
+    assert not (out_beta_file / "managers" / "Alpha").exists()
+
+    # Tree scan: <output>/managers/Beta/documents is a regular file -> fails fast before Alpha.
+    out_beta_docs_file = tmp_path / "out-beta-docs-file"
+    (out_beta_docs_file / "managers" / "Beta").mkdir(parents=True)
+    (out_beta_docs_file / "managers" / "Beta" / "documents").write_text(
+        "not a directory", encoding="utf-8"
+    )
+    assert main(["--scan", "--tree", str(tree_root), "--output", str(out_beta_docs_file)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not a directory" in captured.err.lower()
+    assert not (out_beta_docs_file / "managers" / "Alpha").exists()
+
+    # Direct extract_folder calls reject non-directory output, file ancestor, and collisions.
+    file_out = tmp_path / "plain-file"
+    file_out.write_text("file", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a directory"):
+        extract_folder_module.extract_folder(manager_dir, file_out)
+    with pytest.raises(ValueError, match="ancestor is not a directory"):
+        extract_folder_module.extract_folder(manager_dir, file_out / "child")
+    with pytest.raises(ValueError, match="subdirectory is not a directory"):
+        extract_folder_module.extract_folder(manager_dir, out_docs_file)
+
+    nested_nonempty = manager_dir / "existing"
+    nested_nonempty.mkdir()
+    (nested_nonempty / "keep.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(ValueError, match="collides with existing folder"):
+        extract_folder_module.extract_folder(manager_dir, nested_nonempty)
+
+    docs_nonempty = manager_dir / "documents"
+    docs_nonempty.mkdir()
+    (docs_nonempty / "keep.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(ValueError, match="collides with existing folder"):
+        extract_folder_module.extract_folder(manager_dir, manager_dir)
+
+    inside_docs = tmp_path / "out-parent" / "documents" / "SubManager"
+    inside_docs.mkdir(parents=True)
+    (inside_docs / "memo.pdf").write_bytes(_text_pdf("Nested memo"))
+    with pytest.raises(ValueError, match="collides with manager folder"):
+        extract_folder_module.extract_folder(inside_docs, tmp_path / "out-parent")
+
+
+def test_repeat_scan_into_same_output_ignores_removed_pdf_statements(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Repeat Manager"
+    manager_dir.mkdir()
+    pdf_a = manager_dir / "memo-2025-01-01-a.pdf"
+    pdf_b = manager_dir / "memo-2025-02-01-b.pdf"
+    pdf_a.write_bytes(_text_pdf("Memo A 1.50%"))
+    pdf_b.write_bytes(_text_pdf("Memo B 2.00%"))
+    _install_fake_worker(
+        monkeypatch,
+        {
+            "memo-2025-01-01-a.pdf": [0.015],
+            "memo-2025-02-01-b.pdf": [0.02],
+        },
+    )
+    out_dir = tmp_path / "scan-out"
+
+    assert main(["--scan", str(manager_dir), "--output", str(out_dir)]) == 0
+    first = capsys.readouterr()
+    assert first.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 1; "
+        "PDFs scanned: 2; "
+        "skipped without a text layer: 0"
+    ]
+
+    # Remove pdf_b while leaving its extracted artifacts under out_dir/documents/<sha_b>.
+    sha_b = hashlib.sha256(pdf_b.read_bytes()).hexdigest()
+    assert (out_dir / "documents" / sha_b / "dl" / "facts.json").is_file()
+    pdf_b.unlink()
+
+    assert main(["--scan", str(manager_dir), "--output", str(out_dir)]) == 0
+    second = capsys.readouterr()
+    assert second.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; "
+        "PDFs scanned: 1; "
+        "skipped without a text layer: 0"
+    ]
+    detail_rows = _read_csv(out_dir / "scan-detail.csv")
+    assert all(row["document_sha256"] != sha_b for row in detail_rows)

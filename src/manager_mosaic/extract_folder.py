@@ -150,12 +150,21 @@ def _excluded_roots(
     exclude_dir: Path | None,
 ) -> tuple[Path, ...]:
     excluded: list[Path] = []
-    if manager_path.is_relative_to(output_path / _DOCUMENTS_DIR):
+    if output_path.exists() and not output_path.is_dir():
+        raise ValueError(f"output directory is not a directory: {output_path}")
+    for ancestor in output_path.parents:
+        if ancestor.exists():
+            if not ancestor.is_dir():
+                raise ValueError(f"output directory ancestor is not a directory: {ancestor}")
+            break
+    docs_dir = output_path / _DOCUMENTS_DIR
+    if docs_dir.exists() and not docs_dir.is_dir():
+        raise ValueError(f"output directory subdirectory is not a directory: {docs_dir}")
+    if manager_path.is_relative_to(docs_dir):
         raise ValueError(
             f"output directory {output_path} collides with manager folder {manager_path}"
         )
     if output_path == manager_path:
-        docs_dir = output_path / _DOCUMENTS_DIR
         if docs_dir.exists():
             if not _is_reusable_output_dir(docs_dir):
                 raise ValueError(
