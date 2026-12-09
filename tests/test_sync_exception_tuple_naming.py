@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import shutil
 import subprocess
 import sys
@@ -109,6 +111,8 @@ _SYNC_PR_226_SYNC_DELIVERY_GLOBAL_N816_COUNT = 8
 # Issue #231: maint-68 must promote from Workflows main at or after this commit (snake_case sync).
 _ISSUE_231_WORKFLOWS_SOURCE_FLOOR = "844b30b16469a6df4d0cbde1223a19913eba5f5b"
 _SYNC_PR_226_STALE_WORKFLOWS_SOURCE = "a6ba22107f981e9531d41c71fbf39ae9530e3279"
+_MANAGER_MOSAIC_CONSUMER_REPO = "stranske/Manager-Mosaic"
+_CANARY_EVIDENCE_B64_PREFIX = "Canary evidence JSON (base64):"
 
 
 def _sync_workflows_delivery_ref_available() -> bool:
@@ -150,6 +154,55 @@ def _sync_delivery_workflows_source_commit() -> str | None:
 def _sync_delivery_uses_stale_workflows_source() -> bool:
     source = _sync_delivery_workflows_source_commit()
     return source == _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
+
+
+def _parse_sync_delivery_canary_evidence(commit_message: str) -> dict | None:
+    for line in commit_message.splitlines():
+        if not line.startswith(_CANARY_EVIDENCE_B64_PREFIX):
+            continue
+        payload = line[len(_CANARY_EVIDENCE_B64_PREFIX) :].strip()
+        try:
+            return json.loads(base64.b64decode(payload))
+        except (ValueError, json.JSONDecodeError):
+            return None
+    return None
+
+
+def _canary_evidence_source_commits(evidence: dict) -> frozenset[str]:
+    commits: set[str] = set()
+    for row in evidence.get("results", []):
+        source_commit = row.get("source_commit")
+        if isinstance(source_commit, str) and len(source_commit) == 40:
+            commits.add(source_commit)
+    return frozenset(commits)
+
+
+def _mosaic_source_commit_from_canary_evidence(evidence: dict) -> str | None:
+    for row in evidence.get("results", []):
+        if row.get("repo") != _MANAGER_MOSAIC_CONSUMER_REPO:
+            continue
+        source_commit = row.get("source_commit")
+        if isinstance(source_commit, str) and len(source_commit) == 40:
+            return source_commit
+    return None
+
+
+def _promote_bound_workflows_source_from_canary_evidence(evidence: dict) -> str | None:
+    """Maint 68 promote compiles source_commit from canary evidence rows (fleet-wide binding)."""
+    commits = _canary_evidence_source_commits(evidence)
+    if len(commits) == 1:
+        return next(iter(commits))
+    mosaic_source = _mosaic_source_commit_from_canary_evidence(evidence)
+    return mosaic_source
+
+
+def _sync_delivery_promote_bound_workflows_source() -> str | None:
+    if not _sync_workflows_delivery_ref_available():
+        return None
+    evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
+    if evidence is None:
+        return None
+    return _promote_bound_workflows_source_from_canary_evidence(evidence)
 
 
 def _extract_git_ref_into(directory: Path, ref: str) -> None:
@@ -224,6 +277,23 @@ def test_sync_delivery_records_workflows_source_commit() -> None:
     assert source is not None, "sync delivery head must include 'Source commit:' in commit body"
 
 
+def test_sync_delivery_body_source_matches_canary_evidence_binding() -> None:
+    """Maint-68 promote binds to canary evidence source_commit, not only dispatch scope_head_sha."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    commit_message = _sync_delivery_commit_message()
+    body_source = _parse_workflows_source_commit(commit_message)
+    assert body_source is not None
+    evidence = _parse_sync_delivery_canary_evidence(commit_message)
+    assert evidence is not None, "sync delivery commit must embed Maint 71 canary evidence JSON"
+    evidence_sources = _canary_evidence_source_commits(evidence)
+    assert evidence_sources, "canary evidence must list at least one source_commit row"
+    assert evidence_sources == {body_source}, (
+        "Source commit: line must match the fleet-wide canary evidence binding "
+        f"(body={body_source}, evidence sources={sorted(evidence_sources)})"
+    )
+
+
 def test_issue_231_sync_delivery_awaiting_maint_68_promote_from_workflows_floor() -> None:
     """Issue #231 stays red until PR #226 regen leaves the stale Workflows a6ba221 snapshot."""
     if not _sync_workflows_delivery_ref_available():
@@ -231,11 +301,13 @@ def test_issue_231_sync_delivery_awaiting_maint_68_promote_from_workflows_floor(
     source = _sync_delivery_workflows_source_commit()
     assert source is not None, "sync delivery head must include 'Source commit:' in commit body"
     if _sync_delivery_uses_stale_workflows_source():
+        bound_source = _sync_delivery_promote_bound_workflows_source() or source
         pytest.fail(
             "origin/sync/workflows-delivery still records stale Workflows source "
-            f"{source}; sync-core must run Maint 68 Sync Consumer Repos promote for "
-            "stranske/Manager-Mosaic with "
-            f"scope_head_sha>={_ISSUE_231_WORKFLOWS_SOURCE_FLOOR} "
+            f"{source} (canary evidence promote binding source_commit={bound_source}); "
+            "sync-core must run Maint 68 Sync Consumer Repos promote for "
+            f"{_MANAGER_MOSAIC_CONSUMER_REPO} with Maint 71 canary_evidence_json whose rows "
+            f"carry source_commit>={_ISSUE_231_WORKFLOWS_SOURCE_FLOOR} "
             "(production Maint 68 dispatch is refused inside agent jobs)."
         )
 
@@ -277,6 +349,9 @@ def test_sync_delivery_from_fixed_workflows_source_passes_gate_lint_ruff(
     source = _sync_delivery_workflows_source_commit()
     assert source is not None
     assert source != _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
+    bound_source = _sync_delivery_promote_bound_workflows_source()
+    assert bound_source == source
+    assert bound_source != _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
 
     _extract_git_ref_into(tmp_path, _SYNC_WORKFLOWS_DELIVERY_REF)
     for rel_path, bad_alias in _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES:
