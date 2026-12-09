@@ -61,6 +61,10 @@ _SYNC_PR_226_N816_FIX_PATHS: tuple[str, ...] = tuple(
 # ``_InvaInvaValu_ERRORS`` in ``sync_test_dependencies.py`` is function-scoped (N806) there.
 _SYNC_PR_226_SYNC_DELIVERY_GLOBAL_N816_COUNT = 8
 
+# Issue #231: maint-68 must promote from Workflows main at or after this commit (snake_case sync).
+_ISSUE_231_WORKFLOWS_SOURCE_FLOOR = "844b30b16469a6df4d0cbde1223a19913eba5f5b"
+_SYNC_PR_226_STALE_WORKFLOWS_SOURCE = "a6ba22107f981e9531d41c71fbf39ae9530e3279"
+
 
 def _sync_workflows_delivery_ref_available() -> bool:
     result = subprocess.run(
@@ -70,6 +74,37 @@ def _sync_workflows_delivery_ref_available() -> bool:
         check=False,
     )
     return result.returncode == 0
+
+
+def _sync_delivery_commit_message() -> str:
+    result = subprocess.run(
+        ["git", "log", "-1", "--format=%B", _SYNC_WORKFLOWS_DELIVERY_REF],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout
+
+
+def _parse_workflows_source_commit(commit_message: str) -> str | None:
+    prefix = "Source commit:"
+    for line in commit_message.splitlines():
+        if line.startswith(prefix):
+            sha = line[len(prefix) :].strip()
+            return sha if len(sha) == 40 else None
+    return None
+
+
+def _sync_delivery_workflows_source_commit() -> str | None:
+    if not _sync_workflows_delivery_ref_available():
+        return None
+    return _parse_workflows_source_commit(_sync_delivery_commit_message())
+
+
+def _sync_delivery_uses_stale_workflows_source() -> bool:
+    source = _sync_delivery_workflows_source_commit()
+    return source == _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
 
 
 def _extract_git_ref_into(directory: Path, ref: str) -> None:
@@ -132,10 +167,23 @@ def test_sync_pr_226_snake_case_replacement_present(rel_path: str, good_alias: s
     assert good_alias in text, f"sync PR #226 N816 fix missing snake_case alias in {rel_path}"
 
 
+def test_sync_delivery_records_workflows_source_commit() -> None:
+    """Maint-68 promote commits must record Workflows source_commit for verification (#231)."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    source = _sync_delivery_workflows_source_commit()
+    assert source is not None, "sync delivery head must include 'Source commit:' in commit body"
+
+
 def test_sync_delivery_head_fails_gate_lint_ruff_before_main_merge(tmp_path: Path) -> None:
     """sync/workflows-delivery still carries the N816 sites this PR fixes on main."""
     if not _sync_workflows_delivery_ref_available():
         pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if not _sync_delivery_uses_stale_workflows_source():
+        pytest.skip(
+            "sync delivery no longer snapshots stale Workflows source; "
+            "see test_sync_delivery_from_fixed_workflows_source_passes_gate_lint_ruff"
+        )
 
     _extract_git_ref_into(tmp_path, _SYNC_WORKFLOWS_DELIVERY_REF)
     result = _run_gate_lint_ruff(tmp_path)
@@ -147,6 +195,33 @@ def test_sync_delivery_head_fails_gate_lint_ruff_before_main_merge(tmp_path: Pat
         "sync delivery global N816 count must match maint-68 regression scope "
         f"(expected {_SYNC_PR_226_SYNC_DELIVERY_GLOBAL_N816_COUNT}, got {n816_count})"
     )
+
+
+def test_sync_delivery_from_fixed_workflows_source_passes_gate_lint_ruff(
+    tmp_path: Path,
+) -> None:
+    """After maint-68 regen from Workflows >= #231 floor, sync PR #226 summary must pass without main overlay."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if _sync_delivery_uses_stale_workflows_source():
+        pytest.skip(
+            f"sync delivery still on stale Workflows source {_SYNC_PR_226_STALE_WORKFLOWS_SOURCE}; "
+            f"issue #231 requires maint-68 promote from >= {_ISSUE_231_WORKFLOWS_SOURCE_FLOOR}"
+        )
+
+    source = _sync_delivery_workflows_source_commit()
+    assert source is not None
+    assert source != _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
+
+    _extract_git_ref_into(tmp_path, _SYNC_WORKFLOWS_DELIVERY_REF)
+    for rel_path, bad_alias in _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES:
+        text = (tmp_path / rel_path).read_text(encoding="utf-8")
+        assert (
+            bad_alias not in text
+        ), f"regenerated sync delivery must not ship mixedCase except alias {bad_alias!r} in {rel_path}"
+
+    result = _run_gate_lint_ruff(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_maint_68_regeneration_passes_gate_lint_ruff_on_sync_delivery_overlay(
