@@ -123,6 +123,40 @@ _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS = frozenset(
         "repos",
     }
 )
+_WORKFLOWS_REMOTE_URL = "https://github.com/stranske/Workflows.git"
+_MAINT_68_SCOPE_HEAD_DISPATCH_INPUT_KEYS = frozenset(
+    {
+        "delivery_scope",
+        "dry_run",
+        "phase",
+        "repos",
+        "scope_head_sha",
+    }
+)
+
+
+def _maint_68_scope_head_dispatch_inputs_for_issue_231() -> dict[str, str]:
+    """Workflow dispatch inputs when sync-core promotes Manager-Mosaic at the #231 floor SHA."""
+    return {
+        "repos": _MANAGER_MOSAIC_CONSUMER_REPO,
+        "phase": "promote",
+        "delivery_scope": "full",
+        "scope_head_sha": _ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
+        "dry_run": "false",
+    }
+
+
+def _git_ls_remote_sha(repository_url: str, ref: str) -> str | None:
+    result = subprocess.run(
+        ["git", "ls-remote", repository_url, ref],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return result.stdout.split()[0]
 
 
 def _sync_workflows_delivery_ref_available() -> bool:
@@ -353,6 +387,34 @@ def test_sync_delivery_stale_canary_evidence_omits_manager_mosaic_row() -> None:
     repos = _canary_evidence_repos(evidence)
     assert repos, "canary evidence must list at least one repo row"
     assert _MANAGER_MOSAIC_CONSUMER_REPO not in repos
+
+
+def test_maint_68_scope_head_dispatch_inputs_pin_issue_231_workflows_floor() -> None:
+    """Document the Maint 68 promote dispatch sync-core must run after fresh Maint 71 evidence."""
+    inputs = _maint_68_scope_head_dispatch_inputs_for_issue_231()
+    assert frozenset(inputs) == _MAINT_68_SCOPE_HEAD_DISPATCH_INPUT_KEYS
+    assert inputs["repos"] == _MANAGER_MOSAIC_CONSUMER_REPO
+    assert inputs["scope_head_sha"] == _ISSUE_231_WORKFLOWS_SOURCE_FLOOR
+    assert inputs["phase"] == "promote"
+
+
+def test_issue_231_workflows_source_floor_is_reachable_on_workflows_remote() -> None:
+    """Promote target SHA must exist on stranske/Workflows before sync-core can bind it."""
+    resolved = _git_ls_remote_sha(_WORKFLOWS_REMOTE_URL, _ISSUE_231_WORKFLOWS_SOURCE_FLOOR)
+    if resolved is None:
+        pytest.skip("Workflows remote unreachable from this runner")
+    assert resolved == _ISSUE_231_WORKFLOWS_SOURCE_FLOOR
+
+
+def test_stale_pr_226_workflows_snapshot_differs_from_issue_231_floor() -> None:
+    """PR #226 head still pins a6ba221; issue #231 requires regeneration from 844b30b1 or later."""
+    assert _SYNC_PR_226_STALE_WORKFLOWS_SOURCE != _ISSUE_231_WORKFLOWS_SOURCE_FLOOR
+    stale = _git_ls_remote_sha(_WORKFLOWS_REMOTE_URL, _SYNC_PR_226_STALE_WORKFLOWS_SOURCE)
+    floor = _git_ls_remote_sha(_WORKFLOWS_REMOTE_URL, _ISSUE_231_WORKFLOWS_SOURCE_FLOOR)
+    if stale is None or floor is None:
+        pytest.skip("Workflows remote unreachable from this runner")
+    assert stale == _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
+    assert floor == _ISSUE_231_WORKFLOWS_SOURCE_FLOOR
 
 
 def test_maint_68_subset_promote_workflow_inputs_require_canary_evidence_json() -> None:
