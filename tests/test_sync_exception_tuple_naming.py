@@ -22,7 +22,8 @@ def _assert_llm_provider_json_exception_group_is_snake_case() -> None:
     )
 
 
-_AUTOMATION_RUFF_TARGETS = ("scripts", "tools", ".github/scripts")
+# Same invocation as Gate job lint-ruff (reusable-10-ci-python.yml).
+_GATE_LINT_RUFF_ARGS = ("check", "--extend-exclude", ".workflows-lib", ".")
 
 # MixedCase except-tuple aliases that failed Gate lint-ruff on sync PR #226 before maint-68
 # can regenerate the branch from a green main.
@@ -77,11 +78,12 @@ def test_sync_pr_226_snake_case_replacement_present(rel_path: str, good_alias: s
 def test_synced_exception_groups_pass_ruff_pep8_naming() -> None:
     """Reproduce Gate lint-ruff failures from sync PR #226 (issue #227).
 
-    Runs the same full ``ruff check`` that Python CI applies to automation paths
-    so a mixedCase except-tuple alias cannot slip in via only N806/N816 selection.
+    Runs the same ``ruff check`` as Gate lint-ruff on the whole tree (not only
+    scripts/tools) so maint-68 regeneration on sync PR #226 cannot pass summary
+    while N816 violations remain anywhere in the repository.
     """
     result = subprocess.run(
-        [sys.executable, "-m", "ruff", "check", *_AUTOMATION_RUFF_TARGETS],
+        [sys.executable, "-m", "ruff", *_GATE_LINT_RUFF_ARGS],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
