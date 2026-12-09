@@ -38,6 +38,19 @@ _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES: tuple[tuple[str, str], ...] = (
     ("tools/llm_provider.py", "_jsonValu_ERRORS"),
 )
 
+# Snake_case replacements from fix(lint) N816 — must survive maint-68 resync from main.
+_SYNC_PR_226_SNAKE_CASE_EXCEPT_ALIASES: tuple[tuple[str, str], ...] = (
+    ("scripts/check_deliberate_break.py", "_subprocess_import_os_errors"),
+    ("scripts/langchain/issue_pr_context.py", "_binascii_unicode_value_errors"),
+    ("scripts/langchain/progress_reviewer.py", "_json_validation_errors"),
+    ("scripts/ledger_validate.py", "_subprocess_run_errors"),
+    ("scripts/runner_lib/core.py", "_binascii_unicode_value_json_errors"),
+    ("scripts/sync_status_file_ignores.py", "_binascii_value_errors"),
+    ("scripts/sync_test_dependencies.py", "_config_os_unicode_errors"),
+    ("scripts/sync_test_dependencies.py", "_invalid_requirement_version_errors"),
+    ("tools/llm_provider.py", "_json_value_errors"),
+)
+
 
 @pytest.mark.parametrize(
     ("rel_path", "bad_alias"),
@@ -48,6 +61,17 @@ def test_sync_pr_226_regression_alias_not_present(rel_path: str, bad_alias: str)
     """Each site must stay fixed so maint-68 regeneration on sync PR #226 can pass summary."""
     text = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
     assert bad_alias not in text, f"sync PR #226 N816 alias regressed in {rel_path}"
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "good_alias"),
+    _SYNC_PR_226_SNAKE_CASE_EXCEPT_ALIASES,
+    ids=[f"{path}:{alias}" for path, alias in _SYNC_PR_226_SNAKE_CASE_EXCEPT_ALIASES],
+)
+def test_sync_pr_226_snake_case_replacement_present(rel_path: str, good_alias: str) -> None:
+    """Replacement except groups must remain after workflows sync / maint-68 regeneration."""
+    text = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+    assert good_alias in text, f"sync PR #226 N816 fix missing snake_case alias in {rel_path}"
 
 
 def test_synced_exception_groups_pass_ruff_pep8_naming() -> None:
