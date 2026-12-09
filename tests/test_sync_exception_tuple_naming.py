@@ -167,6 +167,13 @@ def test_maint_68_regeneration_passes_gate_lint_ruff_on_sync_delivery_overlay(
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / rel_path, dest)
 
+    for rel_path, bad_alias in _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES:
+        overlay_text = (tmp_path / rel_path).read_text(encoding="utf-8")
+        assert bad_alias not in overlay_text, (
+            "maint-68 overlay must not keep sync PR #226 mixedCase except alias "
+            f"{bad_alias!r} in {rel_path}"
+        )
+
     result = _run_gate_lint_ruff(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
 
