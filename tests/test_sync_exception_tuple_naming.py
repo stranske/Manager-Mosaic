@@ -177,6 +177,15 @@ def _canary_evidence_source_commits(evidence: dict) -> frozenset[str]:
     return frozenset(commits)
 
 
+def _canary_evidence_repos(evidence: dict) -> frozenset[str]:
+    repos: set[str] = set()
+    for row in evidence.get("results", []):
+        repo = row.get("repo")
+        if isinstance(repo, str) and repo.strip():
+            repos.add(repo.strip())
+    return frozenset(repos)
+
+
 def _mosaic_source_commit_from_canary_evidence(evidence: dict) -> str | None:
     for row in evidence.get("results", []):
         if row.get("repo") != _MANAGER_MOSAIC_CONSUMER_REPO:
@@ -294,6 +303,33 @@ def test_sync_delivery_body_source_matches_canary_evidence_binding() -> None:
     )
 
 
+def test_sync_delivery_stale_canary_evidence_fleet_pins_stale_workflows_source() -> None:
+    """Open-canary rows on the stale promote still bind every repo to Workflows a6ba221."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if not _sync_delivery_uses_stale_workflows_source():
+        pytest.skip("canary fleet pin check applies only while sync delivery is on stale source")
+    evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
+    assert evidence is not None
+    evidence_sources = _canary_evidence_source_commits(evidence)
+    assert evidence_sources == {_SYNC_PR_226_STALE_WORKFLOWS_SOURCE}
+
+
+def test_sync_delivery_stale_canary_evidence_omits_manager_mosaic_row() -> None:
+    """Stale promote evidence lists canary repos only; Manager-Mosaic needs a fresh Maint 71 row."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if not _sync_delivery_uses_stale_workflows_source():
+        pytest.skip(
+            "Manager-Mosaic omission check applies only while sync delivery is on stale source"
+        )
+    evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
+    assert evidence is not None
+    repos = _canary_evidence_repos(evidence)
+    assert repos, "canary evidence must list at least one repo row"
+    assert _MANAGER_MOSAIC_CONSUMER_REPO not in repos
+
+
 def test_issue_231_sync_delivery_awaiting_maint_68_promote_from_workflows_floor() -> None:
     """Issue #231 stays red until PR #226 regen leaves the stale Workflows a6ba221 snapshot."""
     if not _sync_workflows_delivery_ref_available():
@@ -302,9 +338,17 @@ def test_issue_231_sync_delivery_awaiting_maint_68_promote_from_workflows_floor(
     assert source is not None, "sync delivery head must include 'Source commit:' in commit body"
     if _sync_delivery_uses_stale_workflows_source():
         bound_source = _sync_delivery_promote_bound_workflows_source() or source
+        evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
+        canary_repos = _canary_evidence_repos(evidence) if evidence else frozenset()
+        mosaic_row = (
+            "absent from embedded canary evidence"
+            if _MANAGER_MOSAIC_CONSUMER_REPO not in canary_repos
+            else "present with stale source_commit"
+        )
         pytest.fail(
             "origin/sync/workflows-delivery still records stale Workflows source "
-            f"{source} (canary evidence promote binding source_commit={bound_source}); "
+            f"{source} (canary evidence promote binding source_commit={bound_source}; "
+            f"{_MANAGER_MOSAIC_CONSUMER_REPO} row {mosaic_row}); "
             "sync-core must run Maint 68 Sync Consumer Repos promote for "
             f"{_MANAGER_MOSAIC_CONSUMER_REPO} with Maint 71 canary_evidence_json whose rows "
             f"carry source_commit>={_ISSUE_231_WORKFLOWS_SOURCE_FLOOR} "
@@ -352,6 +396,13 @@ def test_sync_delivery_from_fixed_workflows_source_passes_gate_lint_ruff(
     bound_source = _sync_delivery_promote_bound_workflows_source()
     assert bound_source == source
     assert bound_source != _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
+    evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
+    assert evidence is not None
+    canary_repos = _canary_evidence_repos(evidence)
+    assert _MANAGER_MOSAIC_CONSUMER_REPO in canary_repos
+    mosaic_source = _mosaic_source_commit_from_canary_evidence(evidence)
+    assert mosaic_source == source
+    assert mosaic_source != _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
 
     _extract_git_ref_into(tmp_path, _SYNC_WORKFLOWS_DELIVERY_REF)
     for rel_path, bad_alias in _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES:
