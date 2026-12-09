@@ -19,6 +19,14 @@ from importlib import import_module, metadata
 from io import BytesIO
 from pathlib import Path
 
+_subprocess_import_os_errors = (
+    subprocess.TimeoutExpired,
+    subprocess.CalledProcessError,
+    ImportError,
+    OSError,
+)
+
+
 VERDICT_PASS = "PASS"
 VERDICT_HOLLOW = "FAIL_HOLLOW"
 VERDICT_BROKEN = "FAIL_BROKEN"
@@ -778,7 +786,7 @@ def _run_with_runtime_deps(
 
     try:
         _ensure_pytest_runtime_deps()
-    except (subprocess.TimeoutExpired, subprocess.CalledProcessError, ImportError, OSError) as exc:
+    except _subprocess_import_os_errors as exc:
         raise RuntimeDependencyError(exc) from exc
     try:
         probe_succeeded = _pyyaml_probe_succeeds(command, cwd)
