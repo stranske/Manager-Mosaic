@@ -169,4 +169,31 @@ Acceptance criterion A3 is **not met**.
 
 Acceptance criteria: **NOT MET** (blocked on external Maint 68 promote with Maint 71 canary evidence for Workflows `source_commit` ≥ `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
 
+## Round 6 — keepalive 2026-12-09 (local closer, branch `cursor/issue-231`)
+
+### Task 1 — Maint 68 regen
+
+**Not done.** PR #226 head remains `b070adf7fffdfaedb2891d5dbb902f91e3c4835b` ([`pr-226-head-metadata-round6.json`](pr-226-head-metadata-round6.json)). [`maint68-recent-runs-round6.txt`](maint68-recent-runs-round6.txt) shows no new `stranske/Manager-Mosaic` promote after [48279404286](https://github.com/stranske/Workflows/actions/runs/48279404286) (still `a6ba221…` from stale canary evidence). Workflows `main` is `3f2c27d…`; `844b30b1…` is six commits ahead of `a6ba221…`, but the latest successful Maint 68 **canary** in this window still lists `source=a6ba221…` ([48232789242](https://github.com/stranske/Workflows/actions/runs/48232789242) auto, [48258076923](https://github.com/stranske/Workflows/actions/runs/48258076923) full) — no canary/promote evidence bound to `source_commit` ≥ `844b30b1…` for Manager-Mosaic yet.
+
+`gh workflow run … phase=promote` was **refused** again by the orchestrator gh guard ([`maint68-dispatch-refused-round6.txt`](maint68-dispatch-refused-round6.txt)). **sync-core / owner** must run promote with `canary_evidence_json` whose rows carry `source_commit` ≥ `844b30b1…` (see command block in Task 1 above).
+
+### Task 2 — Gate checks (head still not regenerated)
+
+Re-ran issue-named commands on live head `b070adf7…`:
+
+- [`pr-checks-226-round6.txt`](pr-checks-226-round6.txt) — `summary` **fail** (Gate run [48279646273](https://github.com/stranske/Manager-Mosaic/actions/runs/48279646273))
+- [`gate-run-48279646273-round6.txt`](gate-run-48279646273-round6.txt) — `summary` job **failure** (job `148221465389`, step “Enforce Gate success”)
+
+Acceptance criteria A1–A2 require a **regenerated** head and remain **not met**.
+
+### Task 3 — sync-core classification
+
+No completed sync-core classification comment on PR #226 for head `b070adf7…` (latest issue comments are CodeRabbit, keepalive fingerprints, and gate-summary bot on this head). Repair issue [#230](https://github.com/stranske/Manager-Mosaic/issues/230) remains OPEN; stale #227 handoff unchanged.
+
+Acceptance criterion A3 is **not met**.
+
+## Status (round 6)
+
+Acceptance criteria: **NOT MET** (blocked on sync-core Maint 68 promote once Maint 68 canary evidence includes Workflows `source_commit` ≥ `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
+
 This directory records verification evidence only; it does not claim PR #226 passes Gate.
