@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
+import tarfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -52,6 +55,43 @@ _SYNC_PR_226_SNAKE_CASE_EXCEPT_ALIASES: tuple[tuple[str, str], ...] = (
     ("tools/llm_provider.py", "_json_value_errors"),
 )
 
+_SYNC_WORKFLOWS_DELIVERY_REF = "origin/sync/workflows-delivery"
+
+_SYNC_PR_226_N816_FIX_PATHS: tuple[str, ...] = tuple(
+    dict.fromkeys(path for path, _ in _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES)
+)
+
+
+def _sync_workflows_delivery_ref_available() -> bool:
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", _SYNC_WORKFLOWS_DELIVERY_REF],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _extract_git_ref_into(directory: Path, ref: str) -> None:
+    archive = subprocess.run(
+        ["git", "archive", ref],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=True,
+    )
+    with tarfile.open(fileobj=BytesIO(archive.stdout), mode="r:*") as tar:
+        tar.extractall(directory, filter="data")
+
+
+def _run_gate_lint_ruff(cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "ruff", *_GATE_LINT_RUFF_ARGS],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
 
 @pytest.mark.parametrize(
     ("rel_path", "bad_alias"),
@@ -91,6 +131,34 @@ def test_synced_exception_groups_pass_ruff_pep8_naming() -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     _assert_llm_provider_json_exception_group_is_snake_case()
+
+
+def test_sync_delivery_head_fails_gate_lint_ruff_before_main_merge(tmp_path: Path) -> None:
+    """sync/workflows-delivery still carries the N816 sites this PR fixes on main."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+
+    _extract_git_ref_into(tmp_path, _SYNC_WORKFLOWS_DELIVERY_REF)
+    result = _run_gate_lint_ruff(tmp_path)
+    assert result.returncode != 0, "expected sync delivery head to fail Gate lint-ruff pre-merge"
+    assert "N816" in result.stdout + result.stderr
+
+
+def test_maint_68_regeneration_passes_gate_lint_ruff_on_sync_delivery_overlay(
+    tmp_path: Path,
+) -> None:
+    """Model post-merge maint-68: workflows snapshot plus merged main fixes pass lint-ruff."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+
+    _extract_git_ref_into(tmp_path, _SYNC_WORKFLOWS_DELIVERY_REF)
+    for rel_path in _SYNC_PR_226_N816_FIX_PATHS:
+        dest = tmp_path / rel_path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / rel_path, dest)
+
+    result = _run_gate_lint_ruff(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
