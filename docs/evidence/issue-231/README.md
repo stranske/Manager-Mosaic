@@ -378,3 +378,28 @@ Acceptance criterion A3 is **not met**.
 ## Status (round 12)
 
 Acceptance criteria: **NOT MET**. Blocked on sync-core Maint 68 **canary at Workflows `main` ≥ `844b30b1…`**, then Maint 71 evidence-backed **promote** for `stranske/Manager-Mosaic`, then green Gate `summary` and a sync-core classification on **that** head that does not reopen N816/`summary`.
+
+## Round 13 — Cursor closer takeover (branch `cursor/issue-231`, 2026-12-09)
+
+### Task 1 — Maint 68 regen
+
+**Not done.** `gh pr view 226 -R stranske/Manager-Mosaic --json headRefOid,commits` (captured `2026-12-09T21:10Z`) shows head unchanged at `bfa23e4492e116891810a4aa398843044a8dba49` with Workflows **source** `a6ba22107f981e9531d41c71fbf39ae9530e3279` ([`pr-226-head-metadata-round13.json`](pr-226-head-metadata-round13.json)). Agents still cannot dispatch Maint 68 promote (orchestrator gh guard). **sync-core / owner** must run promote after Maint 71 `canary_evidence_json` carries `source_commit` ≥ `844b30b16469…`.
+
+### Task 2 — Gate checks (head `bfa23e44…`, not regenerated)
+
+- [`pr-checks-226-round13.txt`](pr-checks-226-round13.txt) — `summary` **fail** (Gate run [48325319097](https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097))
+- [`gate-run-48325319097-round13.txt`](gate-run-48325319097-round13.txt) — `summary` job **failure** (job `148383460722`, step “Enforce Gate success”; N816 lint-ruff)
+
+Acceptance criteria A1–A2 remain **not met**.
+
+### Task 3 — sync-core classification
+
+Latest [#227](https://github.com/stranske/Manager-Mosaic/issues/227#issuecomment-7556798750) handoff for `bfa23e44…` still **reopens** N816/`summary` (unchanged since round 11). Round-10 capture corrected in [`sync-core-classification-round10-bfa23e44.txt`](sync-core-classification-round10-bfa23e44.txt) line 5. Acceptance criterion A3 is **not met**.
+
+### Code (PR #233)
+
+- `_parse_sync_delivery_canary_evidence` rejects decoded JSON that is not a `dict` (`tests/test_sync_exception_tuple_naming.py`).
+
+## Status (round 13)
+
+Acceptance criteria: **NOT MET**. Blocked on external sync-core Maint 68 canary at Workflows `main` ≥ `844b30b1…`, Maint 71 evidence-backed promote for `stranske/Manager-Mosaic`, then green Gate `summary` on the regenerated PR #226 head.

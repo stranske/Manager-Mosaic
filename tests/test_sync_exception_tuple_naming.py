@@ -313,9 +313,12 @@ def _parse_sync_delivery_canary_evidence(commit_message: str) -> dict | None:
             continue
         payload = line[len(_CANARY_EVIDENCE_B64_PREFIX) :].strip()
         try:
-            return json.loads(base64.b64decode(payload))
+            decoded = json.loads(base64.b64decode(payload))
         except (ValueError, json.JSONDecodeError):
             return None
+        if not isinstance(decoded, dict):
+            return None
+        return decoded
     return None
 
 
@@ -1093,6 +1096,14 @@ def test_issue_231_simulated_floor_regen_meets_green_summary_preconditions(
         evidence=_FLOOR_FLEET_PROMOTE_EVIDENCE,
         gate_lint_ruff_returncode=delivery_ruff.returncode,
     )
+
+
+def test_parse_sync_delivery_canary_evidence_rejects_non_dict_json() -> None:
+    """Malformed canary payloads must not pass as structural evidence dicts."""
+    for payload_obj in (["list"], "string", 1):
+        encoded = base64.b64encode(json.dumps(payload_obj).encode()).decode()
+        message = f"{_CANARY_EVIDENCE_B64_PREFIX} {encoded}\n"
+        assert _parse_sync_delivery_canary_evidence(message) is None
 
 
 def test_mixedcase_except_tuple_alias_fails_ruff_n816(tmp_path: Path) -> None:

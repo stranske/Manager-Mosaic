@@ -1,0 +1,251 @@
+
+X sync/workflows-delivery Gate stranske/Manager-Mosaic#226 · 48325319097
+Triggered via pull_request about 6 hours ago
+
+JOBS
+✓ resolve Gate PR context in 4s (ID 148380990821)
+✓ generated delivery seal in 6s (ID 148381197465)
+✓ detect changed files in 15s (ID 148381197528)
+✓ privilege environment gate in 3s (ID 148381471011)
+✓ issue consistency in 8s (ID 148381471062)
+✓ docs guard in 8s (ID 148381780797)
+✓ ledger validation in 11s (ID 148381780866)
+✓ github scripts tests in 13s (ID 148381780969)
+✓ test-quality in 22s (ID 148381781050)
+✓ python ci / Validate inputs in 9s (ID 148381782183)
+- docker smoke in 0s (ID 148381785776)
+✓ python ci / typecheck-mypy in 21s (ID 148382069899)
+✓ python ci / lint-format in 25s (ID 148382070004)
+✓ python ci / select reusable CI scope in 11s (ID 148382070109)
+X python ci / lint-ruff in 16s (ID 148382070490)
+  ✓ Set up job
+  ✓ Checkout repository
+  - Checkout repository (sparse)
+  ✓ Set up Python
+  ✓ Set up Node.js
+  ✓ Install uv
+  ✓ Cache uv artifacts
+  ✓ Install dependencies
+  ✓ Ruff (lint)
+  X Finalize lint
+  - Post Cache uv artifacts
+  - Post Install uv
+  - Post Set up Node.js
+  - Post Set up Python
+  ✓ Post Checkout repository
+  ✓ Complete job
+X python ci / python 3.13 in 1m17s (ID 148382232523)
+  ✓ Set up job
+  ✓ Select runner-owned test temporary storage
+  ✓ Mint GitHub App Token
+  ✓ Checkout repository
+  - Checkout repository (sparse)
+  - Fetch pinned verifier revision history
+  - Fetch required consumer regeneration ancestry
+  ✓ Set up Python
+  ✓ Set up Node.js
+  ✓ Checkout Workflows artifact cache action
+  ✓ Install uv
+  ✓ Cache uv artifacts
+  ✓ Install dependencies
+  ✓ Validate test dependencies
+  ✓ Check for undeclared test dependencies
+  - Auto-fix missing dependencies
+  ✓ Resolve mypy python pin
+  ✓ Cache mypy state
+  ✓ Cache pytest state
+  ✓ Record Python execution context
+  - Validate required consumer regeneration ancestry
+  ✓ Restore CI artifact cache
+  ✓ Pytest (unit tests with coverage)
+  - Enforce coverage minimum
+  ✓ Stage coverage artifact layout
+  ✓ Record CI summary
+  ✓ Record staged artifact paths
+  ✓ Upload coverage artifact
+  X Finalize check results
+  ✓ Resolve primary python version
+  - Build CI metrics payload
+  - Upload metrics artifact
+  - Append metrics history
+  - Upload metrics history artifact
+  - Upload classification artifact
+  - Compute coverage delta
+  - Upload coverage delta artifact
+  - Generate coverage trend summary
+  - Annotate coverage trend record
+  - Append coverage trend history
+  - Upload coverage summary artifact
+  - Upload coverage trend artifact
+  - Upload coverage trend history artifact
+  - Checkout Workflows LangSmith fleet helper
+  - Ensure LangSmith fleet telemetry artifact
+  - Check LangSmith fleet telemetry artifact
+  - Upload LangSmith fleet telemetry artifact
+  ✓ Post Restore CI artifact cache
+  - Post Cache pytest state
+  - Post Cache mypy state
+  - Post Cache uv artifacts
+  - Post Install uv
+  ✓ Post Checkout Workflows artifact cache action
+  - Post Set up Node.js
+  - Post Set up Python
+  ✓ Post Checkout repository
+  ✓ Post Mint GitHub App Token
+  ✓ Complete job
+X python ci / python 3.14 in 1m22s (ID 148382232631)
+  ✓ Set up job
+  ✓ Select runner-owned test temporary storage
+  ✓ Mint GitHub App Token
+  ✓ Checkout repository
+  - Checkout repository (sparse)
+  - Fetch pinned verifier revision history
+  - Fetch required consumer regeneration ancestry
+  ✓ Set up Python
+  ✓ Set up Node.js
+  ✓ Checkout Workflows artifact cache action
+  ✓ Install uv
+  ✓ Cache uv artifacts
+  ✓ Install dependencies
+  ✓ Validate test dependencies
+  ✓ Check for undeclared test dependencies
+  - Auto-fix missing dependencies
+  ✓ Resolve mypy python pin
+  ✓ Cache mypy state
+  ✓ Cache pytest state
+  ✓ Record Python execution context
+  - Validate required consumer regeneration ancestry
+  ✓ Restore CI artifact cache
+  ✓ Pytest (unit tests with coverage)
+  - Enforce coverage minimum
+  ✓ Stage coverage artifact layout
+  ✓ Record CI summary
+  ✓ Record staged artifact paths
+  ✓ Upload coverage artifact
+  X Finalize check results
+  ✓ Resolve primary python version
+  - Build CI metrics payload
+  - Upload metrics artifact
+  - Append metrics history
+  - Upload metrics history artifact
+  - Upload classification artifact
+  - Compute coverage delta
+  - Upload coverage delta artifact
+  - Generate coverage trend summary
+  - Annotate coverage trend record
+  - Append coverage trend history
+  - Upload coverage summary artifact
+  - Upload coverage trend artifact
+  - Upload coverage trend history artifact
+  - Checkout Workflows LangSmith fleet helper
+  ✓ Ensure LangSmith fleet telemetry artifact
+  ✓ Check LangSmith fleet telemetry artifact
+  - Upload LangSmith fleet telemetry artifact
+  ✓ Post Restore CI artifact cache
+  - Post Cache pytest state
+  - Post Cache mypy state
+  - Post Cache uv artifacts
+  - Post Install uv
+  ✓ Post Checkout Workflows artifact cache action
+  - Post Set up Node.js
+  - Post Set up Python
+  ✓ Post Checkout repository
+  ✓ Post Mint GitHub App Token
+  ✓ Complete job
+✓ python ci / logs summary in 13s (ID 148383269514)
+X summary in 37s (ID 148383460722)
+  ✓ Set up job
+  ✓ Mint GitHub App Token
+  ✓ Checkout workflow helpers
+  ✓ Setup API client
+  ✓ Set up Node
+  ✓ Install GitHub API dependencies
+  - Handle docs-only change
+  - Ensure docs-only fast-pass comment
+  ✓ Remove docs-only fast-pass comment when not needed
+  ✓ Discover Gate workflow runs
+  ✓ Download Gate artifacts
+  ✓ Load coverage summary snippet
+  ✓ Compute coverage stats
+  ✓ Summarize results
+  - Auto-apply autofix label for cosmetic failures
+  ✓ Prepare summary body
+  ✓ Compose PR summary comment
+  ✓ Append keepalive checklists
+  - Add autofix label status notes
+  ✓ Upload Gate summary artifact
+  ✓ Upload coverage stats artifact
+  - Upload coverage delta artifact
+  - Upload coverage summary artifact copy
+  ✓ Ensure consolidated summary comment
+  ✓ Report Gate commit status
+  X Enforce Gate success
+  - Post Set up Node
+  ✓ Post Checkout workflow helpers
+  ✓ Post Mint GitHub App Token
+  ✓ Complete job
+
+ANNOTATIONS
+! Input 'marker' is deprecated and will be removed in v2.0.0.  Use 'pytest_markers' instead.
+python ci / Validate inputs: .github#16
+
+X Process completed with exit code 1.
+python ci / lint-ruff: .github#29
+
+X Process completed with exit code 1.
+python ci / lint-ruff: .github#91
+
+X tools/llm_provider.py:33:1: N816 Variable `_jsonValu_ERRORS` in global scope should not be mixedCase
+python ci / lint-ruff: tools/llm_provider.py#33
+
+X scripts/sync_test_dependencies.py:489:5: N806 Variable `_InvaInvaValu_ERRORS` in function should be lowercase
+python ci / lint-ruff: scripts/sync_test_dependencies.py#489
+
+X scripts/sync_test_dependencies.py:25:1: N816 Variable `_confOSErUnic_ERRORS` in global scope should not be mixedCase
+python ci / lint-ruff: scripts/sync_test_dependencies.py#25
+
+X scripts/sync_status_file_ignores.py:40:1: N816 Variable `_binaValu_ERRORS` in global scope should not be mixedCase
+python ci / lint-ruff: scripts/sync_status_file_ignores.py#40
+
+X scripts/runner_lib/core.py:33:1: N816 Variable `_binaUnicValujson_ERRORS` in global scope should not be mixedCase
+python ci / lint-ruff: scripts/runner_lib/core.py#33
+
+X scripts/ledger_validate.py:26:1: N816 Variable `_subpsubp_ERRORS` in global scope should not be mixedCase
+python ci / lint-ruff: scripts/ledger_validate.py#26
+
+X scripts/langchain/progress_reviewer.py:33:1: N816 Variable `_jsonVali_ERRORS` in global scope should not be mixedCase
+python ci / lint-ruff: scripts/langchain/progress_reviewer.py#33
+
+X scripts/langchain/issue_pr_context.py:18:1: N816 Variable `_binaUnicUnicValu_ERRORS` in global scope should not be mixedCase
+python ci / lint-ruff: scripts/langchain/issue_pr_context.py#18
+
+X scripts/check_deliberate_break.py:23:1: N816 Variable `_subpsubpImpoOSEr_ERRORS` in global scope should not be mixedCase
+python ci / lint-ruff: scripts/check_deliberate_break.py#23
+
+X Process completed with exit code 1.
+python ci / python 3.13: .github#190
+
+X Process completed with exit code 1.
+python ci / python 3.13: .github#20305
+
+X Process completed with exit code 1.
+python ci / python 3.14: .github#190
+
+X Process completed with exit code 1.
+python ci / python 3.14: .github#20305
+
+X Process completed with exit code 1.
+summary: .github#22
+
+- Collected 1 Gate workflow runs for head bfa23e4492e116891810a4aa398843044a8dba49
+summary: .github#29
+
+
+ARTIFACTS
+gate-summary.md
+gate-coverage-3.14-2
+gate-coverage.json
+gate-coverage-3.13-2
+
+To see what failed, try: gh run view 48325319097 --log-failed
+View this run on GitHub: https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097
