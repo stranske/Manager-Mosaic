@@ -224,6 +224,22 @@ def test_sync_delivery_records_workflows_source_commit() -> None:
     assert source is not None, "sync delivery head must include 'Source commit:' in commit body"
 
 
+def test_issue_231_sync_delivery_awaiting_maint_68_promote_from_workflows_floor() -> None:
+    """Issue #231 stays red until PR #226 regen leaves the stale Workflows a6ba221 snapshot."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    source = _sync_delivery_workflows_source_commit()
+    assert source is not None, "sync delivery head must include 'Source commit:' in commit body"
+    if _sync_delivery_uses_stale_workflows_source():
+        pytest.fail(
+            "origin/sync/workflows-delivery still records stale Workflows source "
+            f"{source}; sync-core must run Maint 68 Sync Consumer Repos promote for "
+            "stranske/Manager-Mosaic with "
+            f"scope_head_sha>={_ISSUE_231_WORKFLOWS_SOURCE_FLOOR} "
+            "(production Maint 68 dispatch is refused inside agent jobs)."
+        )
+
+
 def test_sync_delivery_head_fails_gate_lint_ruff_before_main_merge(tmp_path: Path) -> None:
     """sync/workflows-delivery still carries the N816 sites this PR fixes on main."""
     if not _sync_workflows_delivery_ref_available():
