@@ -359,15 +359,18 @@ def test_maint_68_subset_promote_workflow_inputs_require_canary_evidence_json() 
     """Promote binds source_commit from canary_evidence_json, not scope_head_sha alone (#231)."""
     assert "canary_evidence_json" in _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS
     assert "scope_head_sha" not in _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS
-    assert frozenset(
-        {
-            "canary_evidence_json",
-            "delivery_scope",
-            "dry_run",
-            "phase",
-            "repos",
-        }
-    ) == _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS
+    assert (
+        frozenset(
+            {
+                "canary_evidence_json",
+                "delivery_scope",
+                "dry_run",
+                "phase",
+                "repos",
+            }
+        )
+        == _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS
+    )
 
 
 @pytest.mark.parametrize(
