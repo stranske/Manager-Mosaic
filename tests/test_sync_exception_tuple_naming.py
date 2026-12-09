@@ -111,6 +111,8 @@ _SYNC_PR_226_SYNC_DELIVERY_GLOBAL_N816_COUNT = 8
 # Issue #231: maint-68 must promote from Workflows main at or after this commit (snake_case sync).
 _ISSUE_231_WORKFLOWS_SOURCE_FLOOR = "844b30b16469a6df4d0cbde1223a19913eba5f5b"
 _SYNC_PR_226_STALE_WORKFLOWS_SOURCE = "a6ba22107f981e9531d41c71fbf39ae9530e3279"
+# PR #226 head while sync/workflows-delivery still snapshots the stale Workflows source (pre-#231 floor).
+_SYNC_PR_226_STALE_DELIVERY_HEAD_SHA = "bfa23e4492e116891810a4aa398843044a8dba49"
 _MANAGER_MOSAIC_CONSUMER_REPO = "stranske/Manager-Mosaic"
 _CANARY_EVIDENCE_B64_PREFIX = "Canary evidence JSON (base64):"
 # Subset promote for PR #226: phase=promote ignores scope_head_sha and binds canary evidence rows.
@@ -143,6 +145,17 @@ def _maint_68_scope_head_dispatch_inputs_for_issue_231() -> dict[str, str]:
         "delivery_scope": "full",
         "scope_head_sha": _ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
         "dry_run": "false",
+    }
+
+
+def _maint_68_subset_promote_dispatch_inputs(canary_evidence_json: str) -> dict[str, str]:
+    """Maint 68 Manager-Mosaic promote: source_commit is bound from Maint 71 canary evidence."""
+    return {
+        "repos": _MANAGER_MOSAIC_CONSUMER_REPO,
+        "phase": "promote",
+        "delivery_scope": "full",
+        "dry_run": "false",
+        "canary_evidence_json": canary_evidence_json,
     }
 
 
@@ -256,6 +269,22 @@ def _sync_delivery_commit_message() -> str:
         check=True,
     )
     return result.stdout
+
+
+def _sync_delivery_head_sha() -> str | None:
+    if not _sync_workflows_delivery_ref_available():
+        return None
+    result = subprocess.run(
+        ["git", "rev-parse", _SYNC_WORKFLOWS_DELIVERY_REF],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    sha = result.stdout.strip()
+    return sha if len(sha) == 40 else None
 
 
 def _parse_workflows_source_commit(commit_message: str) -> str | None:
@@ -527,6 +556,41 @@ def test_maint_68_scope_head_dispatch_inputs_pin_issue_231_workflows_floor() -> 
     assert inputs["repos"] == _MANAGER_MOSAIC_CONSUMER_REPO
     assert inputs["scope_head_sha"] == _ISSUE_231_WORKFLOWS_SOURCE_FLOOR
     assert inputs["phase"] == "promote"
+
+
+def test_maint_68_subset_promote_dispatch_inputs_bind_canary_evidence_json() -> None:
+    """Production promote refuses scope_head_sha alone; sync-core must pass Maint 71 evidence JSON."""
+    sample_canary = json.dumps(_FLOOR_FLEET_PROMOTE_EVIDENCE)
+    inputs = _maint_68_subset_promote_dispatch_inputs(sample_canary)
+    assert frozenset(inputs) == _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS
+    assert inputs["repos"] == _MANAGER_MOSAIC_CONSUMER_REPO
+    assert inputs["phase"] == "promote"
+    assert inputs["canary_evidence_json"] == sample_canary
+    scope_head = _maint_68_scope_head_dispatch_inputs_for_issue_231()
+    assert "scope_head_sha" in scope_head
+    assert "canary_evidence_json" not in scope_head
+    assert "scope_head_sha" not in inputs
+    assert "canary_evidence_json" in inputs
+
+
+def test_issue_231_floor_canary_evidence_json_qualifies_subset_promote_dispatch() -> None:
+    """When Maint 71 supplies floor fleet JSON, structural promote readiness must pass."""
+    canary_json = json.dumps(_FLOOR_FLEET_PROMOTE_EVIDENCE)
+    evidence = json.loads(canary_json)
+    assert _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence)
+    dispatch = _maint_68_subset_promote_dispatch_inputs(canary_json)
+    assert json.loads(dispatch["canary_evidence_json"]) == evidence
+
+
+def test_sync_delivery_stale_head_sha_pins_pr_226_until_floor_promote() -> None:
+    """While Workflows source stays a6ba221, PR #226 head must advance only via sync-core promote."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if not _sync_delivery_uses_stale_workflows_source():
+        pytest.skip("stale delivery head pin applies only before maint-68 floor promote")
+    head = _sync_delivery_head_sha()
+    assert head == _SYNC_PR_226_STALE_DELIVERY_HEAD_SHA
+    assert _sync_delivery_workflows_source_commit() == _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
 
 
 def test_issue_231_workflows_source_floor_is_reachable_on_workflows_remote() -> None:
