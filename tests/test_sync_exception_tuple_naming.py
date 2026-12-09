@@ -159,6 +159,84 @@ def _git_ls_remote_sha(repository_url: str, ref: str) -> str | None:
     return result.stdout.split()[0]
 
 
+_WORKFLOWS_MAIN_FETCH_REF = "refs/tmp/issue-231-workflows-main"
+
+
+def _git_merge_base_is_ancestor(ancestor: str, descendant: str) -> bool | None:
+    result = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return True
+    if result.returncode == 1:
+        return False
+    return None
+
+
+def _fetch_workflows_main_lineage_for_issue_231() -> str | None:
+    """Fetch recent Workflows main plus the #231 floor commit for ancestry checks."""
+    main_fetch = subprocess.run(
+        [
+            "git",
+            "fetch",
+            "--depth",
+            "4096",
+            _WORKFLOWS_REMOTE_URL,
+            f"main:{_WORKFLOWS_MAIN_FETCH_REF}",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+    floor_fetch = subprocess.run(
+        [
+            "git",
+            "fetch",
+            "--depth",
+            "1",
+            _WORKFLOWS_REMOTE_URL,
+            f"{_ISSUE_231_WORKFLOWS_SOURCE_FLOOR}:refs/tmp/issue-231-workflows-floor",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+    stale_fetch = subprocess.run(
+        [
+            "git",
+            "fetch",
+            "--depth",
+            "1",
+            _WORKFLOWS_REMOTE_URL,
+            f"{_SYNC_PR_226_STALE_WORKFLOWS_SOURCE}:refs/tmp/issue-231-workflows-stale",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+    if main_fetch.returncode != 0 or floor_fetch.returncode != 0 or stale_fetch.returncode != 0:
+        return None
+    tip = subprocess.run(
+        ["git", "rev-parse", _WORKFLOWS_MAIN_FETCH_REF],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if tip.returncode != 0 or not tip.stdout.strip():
+        return None
+    return tip.stdout.strip()
+
+
 def _sync_workflows_delivery_ref_available() -> bool:
     result = subprocess.run(
         ["git", "rev-parse", "--verify", _SYNC_WORKFLOWS_DELIVERY_REF],
@@ -404,6 +482,20 @@ def test_issue_231_workflows_source_floor_is_reachable_on_workflows_remote() -> 
     if resolved is None:
         pytest.skip("Workflows remote unreachable from this runner")
     assert resolved == _ISSUE_231_WORKFLOWS_SOURCE_FLOOR
+
+
+def test_issue_231_workflows_floor_is_contained_in_workflows_main() -> None:
+    """Maint 68 promote at the #231 floor must target a commit already merged to Workflows main."""
+    main_tip = _fetch_workflows_main_lineage_for_issue_231()
+    if main_tip is None:
+        pytest.skip("Workflows remote unreachable from this runner")
+    floor_on_main = _git_merge_base_is_ancestor(
+        _ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
+        _WORKFLOWS_MAIN_FETCH_REF,
+    )
+    if floor_on_main is None:
+        pytest.skip("Workflows ancestry could not be resolved from shallow fetch")
+    assert floor_on_main, "issue #231 floor SHA must be contained in recent Workflows main"
 
 
 def test_stale_pr_226_workflows_snapshot_differs_from_issue_231_floor() -> None:
