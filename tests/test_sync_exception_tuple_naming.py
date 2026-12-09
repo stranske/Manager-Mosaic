@@ -27,7 +27,7 @@ def test_synced_exception_groups_pass_ruff_pep8_naming() -> None:
     targets = [
         "scripts",
         "tools",
-        ".github/scripts/gate_summary.py",
+        ".github/scripts",
     ]
     result = subprocess.run(
         [
