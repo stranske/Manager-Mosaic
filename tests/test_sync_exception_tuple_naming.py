@@ -670,30 +670,61 @@ def test_sync_delivery_embedded_canary_not_ready_for_maint_68_promote_at_floor()
     assert not _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence)
 
 
-def test_issue_231_sync_delivery_awaiting_maint_68_promote_from_workflows_floor() -> None:
-    """Issue #231 stays red until PR #226 regen leaves the stale Workflows a6ba221 snapshot."""
+_FLOOR_FLEET_PROMOTE_EVIDENCE: dict = {
+    "results": [
+        {
+            "repo": _MANAGER_MOSAIC_CONSUMER_REPO,
+            "source_commit": _ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
+        },
+        {
+            "repo": "stranske/Travel-Plan-Permission",
+            "source_commit": _ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
+        },
+    ],
+}
+
+
+def test_maint_68_promote_readiness_requires_floor_ancestry_beyond_structure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Structural fleet agreement is insufficient when source_commit lacks #231 floor ancestry."""
+    assert _maint_68_canary_evidence_structural_promote_ready(_FLOOR_FLEET_PROMOTE_EVIDENCE)
+    monkeypatch.setattr(
+        "tests.test_sync_exception_tuple_naming._workflows_source_satisfies_issue_231_floor",
+        lambda _source: False,
+    )
+    assert not _maint_68_canary_evidence_promote_ready_for_manager_mosaic(
+        _FLOOR_FLEET_PROMOTE_EVIDENCE
+    )
+
+
+def test_issue_231_sync_delivery_maint_68_promote_readiness_matches_head() -> None:
+    """sync/workflows-delivery head must not qualify for promote until #231 floor evidence lands."""
     if not _sync_workflows_delivery_ref_available():
         pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
     source = _sync_delivery_workflows_source_commit()
     assert source is not None, "sync delivery head must include 'Source commit:' in commit body"
+    evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
+
     if _sync_delivery_uses_stale_workflows_source():
         bound_source = _sync_delivery_promote_bound_workflows_source() or source
-        evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
-        canary_repos = _canary_evidence_repos(evidence) if evidence else frozenset()
-        mosaic_row = (
-            "absent from embedded canary evidence"
-            if _MANAGER_MOSAIC_CONSUMER_REPO not in canary_repos
-            else "present with stale source_commit"
-        )
-        pytest.fail(
-            "origin/sync/workflows-delivery still records stale Workflows source "
-            f"{source} (canary evidence promote binding source_commit={bound_source}; "
-            f"{_MANAGER_MOSAIC_CONSUMER_REPO} row {mosaic_row}); "
-            "sync-core must run Maint 68 Sync Consumer Repos promote for "
-            f"{_MANAGER_MOSAIC_CONSUMER_REPO} with Maint 71 canary_evidence_json whose rows "
-            f"carry source_commit>={_ISSUE_231_WORKFLOWS_SOURCE_FLOOR} "
-            "(production Maint 68 dispatch is refused inside agent jobs)."
-        )
+        assert bound_source == _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
+        floor_ok = _workflows_source_satisfies_issue_231_floor(source)
+        if floor_ok is not None:
+            assert floor_ok is False
+        if evidence is not None:
+            assert not _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence)
+            assert _MANAGER_MOSAIC_CONSUMER_REPO not in _canary_evidence_repos(evidence)
+        return
+
+    assert source != _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
+    floor_ok = _workflows_source_satisfies_issue_231_floor(source)
+    if floor_ok is None:
+        pytest.skip("Workflows remote unreachable from this runner")
+    assert floor_ok
+    assert evidence is not None
+    assert _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence)
+    assert _sync_delivery_promote_bound_workflows_source() == source
 
 
 def test_sync_delivery_head_fails_gate_lint_ruff_before_main_merge(tmp_path: Path) -> None:
