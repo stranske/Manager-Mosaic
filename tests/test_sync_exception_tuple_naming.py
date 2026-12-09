@@ -165,3 +165,11 @@ def test_compliant_except_tuple_aliases_pass_ruff_pep8_naming(
     sample.write_text(source, encoding="utf-8")
     result = _run_ruff_pep8_naming((str(sample),))
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_issue_230_legacy_lowercase_alias_assertion_fails_on_workflows_style() -> None:
+    """Reproduce sync PR #226 pytest failure: main required PR #228 lowercase names only."""
+    _, workflows_source = _COMPLIANT_ALIAS_STYLES[0]
+    pr_228_llm_provider_alias = "_json_value_errors"
+    with pytest.raises(AssertionError):
+        assert pr_228_llm_provider_alias in workflows_source
