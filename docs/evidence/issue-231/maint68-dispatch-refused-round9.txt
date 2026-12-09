@@ -1,0 +1,14 @@
+# Round 9 — 2026-12-09T15:47:21Z — attempted agent dispatch (refused)
+
+Command attempted:
+gh workflow run "Maint 68 Sync Consumer Repos" \
+  --repo stranske/Workflows \
+  --ref main \
+  -f phase='promote' \
+  -f delivery_scope='full' \
+  -f repos='stranske/Manager-Mosaic' \
+  -f dry_run=false \
+  -f scope_head_sha='844b30b16469a6df4d0cbde1223a19913eba5f5b'
+
+Output:
+orchestrator gh guard: starting the shared job 'Maint 68 Sync Consumer Repos' is refused inside a dispatched agent. Production jobs are started by their own schedules and by sync-core; read their existing runs instead (gh run list / gh run view). CI on your own branch is allowed: gh workflow run <ci workflow> --ref <your branch>, or gh run rerun. If a task truly needs a production run, leave it undone and say so in your final message.

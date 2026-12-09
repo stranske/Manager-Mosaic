@@ -206,9 +206,13 @@ Corrected recovery instructions: `gh run download … -n sync-canary-evidence-pr
 
 ### Task 1 — Maint 68 regen
 
-**Not done.** PR #226 head remains `b070adf7fffdfaedb2891d5dbb902f91e3c4835b` ([`pr-226-head-metadata-round7.json`](pr-226-head-metadata-round7.json)); delivery metadata still pins Workflows source `a6ba22107f981e9531d41c71fbf39ae9530e3279`.
+**Not done** at the required Workflows source (`844b30b1…` or later green `main` with matching Maint 71 canary evidence).
 
-sync-core started [Maint 68 run 48324992023](https://github.com/stranske/Workflows/actions/runs/48324992023) (`Maint 68 promote … repos=stranske/Manager-Mosaic … a6ba221…`) during this round; job `Sync stranske/Manager-Mosaic` completed but did **not** advance the PR head past `b070adf7…`, and the run still used stale `source_commit` `a6ba221…`, not `844b30b1…`. Overall run **failure** on `Report sealed plans awaiting promotion`.
+**Head at round-7 capture** (`2026-12-09T14:32:43Z`, when [`maint68-recent-runs-round7.txt`](maint68-recent-runs-round7.txt) was taken): PR #226 was still `b070adf7fffdfaedb2891d5dbb902f91e3c4835b` ([`pr-226-head-metadata-round7.json`](pr-226-head-metadata-round7.json)). Delivery metadata still pinned `a6ba22107f981e9531d41c71fbf39ae9530e3279`.
+
+**Maint 68 run 48324992023 in that snapshot:** `in_progress` (42s elapsed) — not a completed-run outcome. sync-core had started [that promote](https://github.com/stranske/Workflows/actions/runs/48324992023) (`repos=stranske/Manager-Mosaic`, stale `a6ba221…` plan).
+
+**After run completion** ([`maint68-run-48324992023-timeline.txt`](maint68-run-48324992023-timeline.txt); head advance recorded in round 8): job `Sync stranske/Manager-Mosaic` **succeeded** (`2026-12-09T14:33:39Z`); overall workflow **failure** on `Report sealed plans awaiting promotion` (`2026-12-09T14:34:00Z`). PR #226 later read `bfa23e44…` at `2026-12-09T14:41:34Z` — do not treat the round-7 mid-run head `b070adf7…` as the final effect of this run.
 
 Agent `gh workflow run … scope_head_sha=844b30b1…` was **refused** by the orchestrator gh guard ([`maint68-dispatch-refused-round7.txt`](maint68-dispatch-refused-round7.txt)). **sync-core / owner** must promote with `canary_evidence_json` whose rows carry `source_commit` ≥ `844b30b1…`.
 
@@ -257,3 +261,34 @@ Acceptance criterion A3 is **not met**.
 ## Status (round 8)
 
 Acceptance criteria: **NOT MET**. PR #226 moved to `bfa23e44…` but still snapshots Workflows `a6ba221…`. Blocked on sync-core Maint 68 promote with evidence for `source_commit` ≥ `844b30b1…`, then green Gate `summary` and sync-core classification on that head.
+
+## Round 9 — keepalive 2026-12-09 (local closer, branch `cursor/issue-231`)
+
+### Review fix — round-7 run 48324992023 time scope (CodeRabbit #4859137343)
+
+Split mid-run head reads from post-completion outcomes; added [`maint68-run-48324992023-timeline.txt`](maint68-run-48324992023-timeline.txt) and revised round 7 Task 1 above.
+
+### Task 1 — Maint 68 regen
+
+**Not done.** PR #226 head unchanged at `bfa23e4492e116891810a4aa398843044a8dba49` ([`pr-226-head-metadata-round9.json`](pr-226-head-metadata-round9.json), captured `2026-12-09T15:47:21Z`). Commit metadata still records Workflows **source** `a6ba22107f981e9531d41c71fbf39ae9530e3279` ([`pr-226-source-commit-round9.txt`](pr-226-source-commit-round9.txt)). Workflows `main` is `3f2c27d143a6…` (`2026-12-09T12:03:20Z`) — at or past the issue floor `844b30b16469…`, but no Maintainer-68 promote for Manager-Mosaic binds canary evidence with `source_commit` ≥ `844b30b1…` ([`maint68-recent-runs-round9.txt`](maint68-recent-runs-round9.txt); latest Mosaic promote remains failed [48324992023](https://github.com/stranske/Workflows/actions/runs/48324992023) at `a6ba221…`).
+
+Agent promote dispatch at `844b30b1…` **refused** ([`maint68-dispatch-refused-round9.txt`](maint68-dispatch-refused-round9.txt)). **sync-core / owner** must run the promote block in Task 1 (Round 1) with Maint 71 evidence whose rows share `source_commit` ≥ `844b30b16469…`.
+
+### Task 2 — Gate checks (head `bfa23e44…`, not regenerated at required source)
+
+Re-ran issue-named commands on live head `bfa23e44…`:
+
+- [`pr-checks-226-round9.txt`](pr-checks-226-round9.txt) — `summary` **fail** (Gate run [48325319097](https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097))
+- [`gate-run-48325319097-round9.txt`](gate-run-48325319097-round9.txt) — `summary` job **failure** (job `148383460722`)
+
+Acceptance criteria A1–A2 remain **not met**.
+
+### Task 3 — sync-core classification
+
+No completed sync-core classification for the required regenerated head. Captured search for current head in [`sync-core-classification-round9-bfa23e44.txt`](sync-core-classification-round9-bfa23e44.txt). N816/`summary` **still present** on `bfa23e44…`.
+
+Acceptance criterion A3 is **not met**.
+
+## Status (round 9)
+
+Acceptance criteria: **NOT MET**. Blocked on sync-core Maint 68 promote with Maint 71 canary evidence for `source_commit` ≥ `844b30b16469…` (or later green `main`), then green Gate `summary` and sync-core classification on that head.
