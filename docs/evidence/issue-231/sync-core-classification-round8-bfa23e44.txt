@@ -1,0 +1,8 @@
+# sync-core classification for PR #226 head bfa23e4492e116891810a4aa398843044a8dba49 — round 8
+
+Searched 2026-12-09 (keepalive round 8):
+- PR #226 comments: no `sync-core/v1 handoff` comment for head `bfa23e44…` (only gate-summary bot, CodeRabbit, keepalive fingerprints).
+- Issue #227 latest sync-core handoff still references head `44cbe48364c4` (fp=c2d376f180c9538a, round 20261209T063134Z) — stale.
+- Issue #230 (`python ci / python 3.14` pre-existing on head `b070adf7…`) is CLOSED; no replacement handoff for `bfa23e44…`.
+
+Required by #231: the next completed sync-core classification after maint-68 regen from Workflows `844b30b16469…` or later, confirming N816/`summary` is not reopened. **Not present** — promote run [48324992023](https://github.com/stranske/Workflows/actions/runs/48324992023) used stale `source_commit` `a6ba221…`, and Gate `summary` still fails N816 on this head (run [48325319097](https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097)).

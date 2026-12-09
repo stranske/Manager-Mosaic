@@ -1,0 +1,11 @@
+# PR #226 delivery source commit — head bfa23e4492e116891810a4aa398843044a8dba49
+
+From sync commit message body (Maint 68 promote [48324992023](https://github.com/stranske/Workflows/actions/runs/48324992023), 2026-12-09T14:33:22Z):
+
+Source commit: a6ba22107f981e9531d41c71fbf39ae9530e3279
+Consumer-sync plan ID: sha256:82c85555285fdb377565d77c5f047859a3850ab85491ae05e20dd922a258b65b
+Plan scope: full
+
+Issue #231 requires: source_commit >= 844b30b16469a6df4d0cbde1223a19913eba5f5b
+
+Status: **NOT SATISFIED** (still pinned to a6ba221…; no Maint 68 run in maint68-recent-runs-round8.txt lists 844b30b1… for Manager-Mosaic).
