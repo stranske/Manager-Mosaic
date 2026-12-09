@@ -142,4 +142,31 @@ Acceptance criterion A3 is **not met**.
 
 Acceptance criteria: **NOT MET** (blocked on external Maint 68 promote with Maint 71 canary evidence for Workflows `source_commit` ≥ `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
 
+## Round 5 — keepalive 2026-12-09 (local closer, branch `cursor/issue-231`)
+
+### Task 1 — Maint 68 regen
+
+**Not done.** PR #226 head remains `b070adf7fffdfaedb2891d5dbb902f91e3c4835b` ([`pr-226-head-metadata-round5.json`](pr-226-head-metadata-round5.json)). [`maint68-recent-runs-round5.txt`](maint68-recent-runs-round5.txt) still shows no `stranske/Manager-Mosaic` promote with evidence-bound `source_commit` at `844b30b1…` or newer (latest Mosaic promote remains [48279404286](https://github.com/stranske/Workflows/actions/runs/48279404286) at `a6ba221…`). No Maint 68 `canary` run in the last 30 dispatches lists `source=844b30b…` (next daily canary on green `main` must include that revision before Maint 71 evidence can authorize promote).
+
+`gh workflow run … phase=promote` with `scope_head_sha=844b30b1…` was **refused** again by the orchestrator gh guard ([`maint68-dispatch-refused-round5.txt`](maint68-dispatch-refused-round5.txt)). **sync-core / owner** must promote with `canary_evidence_json` per the command block above.
+
+### Task 2 — Gate checks (head still not regenerated)
+
+Re-ran issue-named commands on live head `b070adf7…`:
+
+- [`pr-checks-226-round5.txt`](pr-checks-226-round5.txt) — `summary` **fail** (Gate run [48279646273](https://github.com/stranske/Manager-Mosaic/actions/runs/48279646273))
+- [`gate-run-48279646273-round5.txt`](gate-run-48279646273-round5.txt) — `summary` job **failure** (job `148221465389`)
+
+Acceptance criteria A1–A2 require a **regenerated** head and remain **not met**.
+
+### Task 3 — sync-core classification
+
+No completed sync-core classification comment on PR #226 for head `b070adf7…`. Latest sync-core handoff on [#227](https://github.com/stranske/Manager-Mosaic/issues/227) still references older head `44cbe483…` (round `20261209T063134Z`). Repair issue [#230](https://github.com/stranske/Manager-Mosaic/issues/230) remains OPEN on this head (`python ci / python 3.14` pre-existing); unchanged from round 4.
+
+Acceptance criterion A3 is **not met**.
+
+## Status (round 5)
+
+Acceptance criteria: **NOT MET** (blocked on external Maint 68 promote with Maint 71 canary evidence for Workflows `source_commit` ≥ `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
+
 This directory records verification evidence only; it does not claim PR #226 passes Gate.
