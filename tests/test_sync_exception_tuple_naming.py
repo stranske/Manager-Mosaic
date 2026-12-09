@@ -464,6 +464,25 @@ def _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence: dict) -
     return floor_ok is True
 
 
+def _issue_231_green_summary_preconditions_met(
+    *,
+    workflows_source: str,
+    evidence: dict | None,
+    gate_lint_ruff_returncode: int,
+) -> bool:
+    """Gate ``summary`` N816 path on PR #226 after maint-68 promote from the #231 Workflows floor."""
+    if gate_lint_ruff_returncode != 0:
+        return False
+    if workflows_source == _SYNC_PR_226_STALE_WORKFLOWS_SOURCE:
+        return False
+    floor_ok = _workflows_source_satisfies_issue_231_floor(workflows_source)
+    if floor_ok is not True:
+        return False
+    if evidence is None:
+        return False
+    return _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence)
+
+
 def _sync_delivery_promote_bound_workflows_source() -> str | None:
     if not _sync_workflows_delivery_ref_available():
         return None
@@ -696,6 +715,24 @@ def test_workflows_issue_231_floor_automation_scripts_pass_ruff_pep8_naming(
     targets = tuple(str(tmp_path / rel_path) for rel_path in materialized)
     result = _run_ruff_pep8_naming(targets)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_workflows_floor_automation_scripts_exclude_pr_226_mixedcase_aliases(
+    tmp_path: Path,
+) -> None:
+    """Floor Workflows snapshot must drop every mixedCase except alias that blocks PR #226 summary."""
+    if not _ensure_workflows_issue_231_source_refs():
+        pytest.skip("Workflows remote unreachable from this runner")
+    materialized = _materialize_workflows_automation_files(
+        tmp_path,
+        _WORKFLOWS_FLOOR_ANCESTRY_REF,
+    )
+    assert materialized == AUTOMATION_FILES
+    for rel_path, bad_alias in _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES:
+        text = (tmp_path / rel_path).read_text(encoding="utf-8")
+        assert (
+            bad_alias not in text
+        ), f"Workflows #231 floor still ships mixedCase alias {bad_alias!r} in {rel_path}"
 
 
 def test_workflows_stale_snapshot_automation_scripts_carry_pr_226_mixedcase() -> None:
@@ -1006,6 +1043,56 @@ def test_simulated_maint_68_floor_regen_on_stale_sync_delivery_passes_gate_lint_
 
     result = _run_gate_lint_ruff(delivery_root)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_issue_231_stale_sync_delivery_fails_green_summary_preconditions(tmp_path: Path) -> None:
+    """Live PR #226 head cannot satisfy acceptance until sync-core maint-68 floor promote lands."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if not _sync_delivery_uses_stale_workflows_source():
+        pytest.skip("stale precondition guard applies only before maint-68 floor promote")
+
+    source = _sync_delivery_workflows_source_commit()
+    assert source == _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
+    evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
+
+    delivery_root = tmp_path / "sync-delivery"
+    _extract_git_ref_into(delivery_root, _SYNC_WORKFLOWS_DELIVERY_REF)
+    delivery_ruff = _run_gate_lint_ruff(delivery_root)
+
+    assert not _issue_231_green_summary_preconditions_met(
+        workflows_source=source,
+        evidence=evidence,
+        gate_lint_ruff_returncode=delivery_ruff.returncode,
+    )
+
+
+def test_issue_231_simulated_floor_regen_meets_green_summary_preconditions(
+    tmp_path: Path,
+) -> None:
+    """Post-promote PR #226 head: floor scripts + fleet canary evidence model green Gate summary."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if not _sync_delivery_uses_stale_workflows_source():
+        pytest.skip("floor regen precondition model applies only while live sync delivery is stale")
+    if not _ensure_workflows_issue_231_source_refs():
+        pytest.skip("Workflows remote unreachable from this runner")
+
+    delivery_root = tmp_path / "delivery"
+    _extract_git_ref_into(delivery_root, _SYNC_WORKFLOWS_DELIVERY_REF)
+    materialized = _materialize_workflows_automation_files(
+        delivery_root,
+        _WORKFLOWS_FLOOR_ANCESTRY_REF,
+    )
+    assert materialized == AUTOMATION_FILES
+
+    delivery_ruff = _run_gate_lint_ruff(delivery_root)
+    assert delivery_ruff.returncode == 0, delivery_ruff.stdout + delivery_ruff.stderr
+    assert _issue_231_green_summary_preconditions_met(
+        workflows_source=_ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
+        evidence=_FLOOR_FLEET_PROMOTE_EVIDENCE,
+        gate_lint_ruff_returncode=delivery_ruff.returncode,
+    )
 
 
 def test_mixedcase_except_tuple_alias_fails_ruff_n816(tmp_path: Path) -> None:
