@@ -61,6 +61,10 @@ _SYNC_PR_226_N816_FIX_PATHS: tuple[str, ...] = tuple(
     dict.fromkeys(path for path, _ in _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES)
 )
 
+# ``origin/sync/workflows-delivery`` reports eight global N816 violations before merge;
+# ``_InvaInvaValu_ERRORS`` in ``sync_test_dependencies.py`` is function-scoped (N806) there.
+_SYNC_PR_226_SYNC_DELIVERY_GLOBAL_N816_COUNT = 8
+
 
 def _sync_workflows_delivery_ref_available() -> bool:
     result = subprocess.run(
@@ -140,8 +144,14 @@ def test_sync_delivery_head_fails_gate_lint_ruff_before_main_merge(tmp_path: Pat
 
     _extract_git_ref_into(tmp_path, _SYNC_WORKFLOWS_DELIVERY_REF)
     result = _run_gate_lint_ruff(tmp_path)
+    combined = result.stdout + result.stderr
     assert result.returncode != 0, "expected sync delivery head to fail Gate lint-ruff pre-merge"
-    assert "N816" in result.stdout + result.stderr
+    assert "N816" in combined
+    n816_count = combined.count("N816 ")
+    assert n816_count == _SYNC_PR_226_SYNC_DELIVERY_GLOBAL_N816_COUNT, (
+        "sync delivery global N816 count must match maint-68 regression scope "
+        f"(expected {_SYNC_PR_226_SYNC_DELIVERY_GLOBAL_N816_COUNT}, got {n816_count})"
+    )
 
 
 def test_maint_68_regeneration_passes_gate_lint_ruff_on_sync_delivery_overlay(
