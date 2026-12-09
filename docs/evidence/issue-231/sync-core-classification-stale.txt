@@ -1,0 +1,7 @@
+# Stale sync-core handoff (issue #227) — NOT valid for PR #226 head b070adf7…
+# Captured 2026-12-09 from gh issue view 227 --comments
+
+<!-- sync-core/v1 handoff fp=c2d376f180c9538a -->
+Still present on stranske/Manager-Mosaic#226 head `44cbe48364c4` (round 20261209T063134Z). Threads/checks: https://github.com/stranske/Manager-Mosaic/actions/runs/48235553483/job/148073247858
+
+# Issue #231 requires the next completed sync-core classification for the regenerated PR #226 head after maint-68 at 844b30b1…
