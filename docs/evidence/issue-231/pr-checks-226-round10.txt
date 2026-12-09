@@ -1,0 +1,78 @@
+Gate / gate	fail	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097	Python CI result: failure.
+python ci / lint-ruff	fail	16s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148382070490	
+python ci / python 3.13	fail	1m17s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148382232523	
+python ci / python 3.14	fail	1m22s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148382232631	
+summary	fail	37s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148383460722	
+Apply verified source issue closure rule	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957185/job/148380992464	
+Bot comment handler	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325951086/job/148381425089	
+Bot comment handler	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957676/job/148382111438	
+Cleanup bot comment label	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325951086/job/148381428095	
+Cleanup bot comment label	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957676/job/148382112881	
+CodeRabbit	skipping	0	https://app.coderabbit.ai/change-stack/stranske/Manager-Mosaic/pull/226	
+Create issue from verification (enhanced)	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325951086/job/148381066903	
+Create issue from verification (enhanced)	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957676/job/148382111336	
+Detect Claude token	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325955046/job/148381158706	
+Fetch PR context	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957676/job/148382110575	
+Flag for human follow-up	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381465154	
+Fetch PR context / Fetch PR Context	pass	11s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325951086/job/148381064904	
+PR meta handler	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957676/job/148382112355	
+cross-repo smoke	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319214/job/148378802889	
+collect-correction	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325956330/job/148380980879	
+docker smoke	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381785776	
+Wake generated delivery reconciler	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148380995192	
+Start hosted keepalive after local-loop hand-off	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957676/job/148382111183	
+Prepare acceptance commands or required merge CI gate	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957185/job/148380989681	
+verifier	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957185/job/148380990094	
+Persist verifier state fingerprint	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957185/job/148380990878	
+Merge automerge-labelled agent PRs	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148380994655	
+check	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957185/job/148380988809	
+Verify secrets and mark agent running	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381594387	
+Keepalive next task (Muse)	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381594349	
+Keepalive next task (Codex)	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381594551	
+Keepalive next task (Claude)	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381595353	
+Keepalive next task (Cursor)	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381593787	
+Keepalive next task (Gemini)	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381595453	
+Run Claude autofix	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381466962	
+Run Codex autofix	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381466764	
+Run Cursor autofix	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381466496	
+Run Muse autofix	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381467382	
+Start hosted keepalive after local-loop hand-off	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325951086/job/148381067931	
+contract	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325951810/job/148381066267	
+create-new-pr	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325956330/job/148381088042	
+Record autofix dispatch completion	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957160/job/148381128785	
+unauthorized-promotion-marker	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325951810/job/148381288014	
+autofix	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957160/job/148381126048	
+Skip review (secret missing)	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325955046/job/148381159826	
+Skip review (workflow modified)	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325955046/job/148381161513	
+Evaluate keepalive loop	pass	28s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148380991791	
+Run Claude Code Review	skipping	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325955046/job/148381161253	
+Resolve review target	pass	6s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325955046/job/148380970624	
+Health 45 Agents Guard / guard	pass	0	https://github.com/stranske/Manager-Mosaic/actions/runs/48325318407	[guard-pr:226] Health 45 Agents Guard passed. [guard-policy-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855]
+Finish keepalive round	pass	17s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381593303	
+PR meta handler / Update PR body sections	pass	13s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325951086/job/148381424129	
+Prepare autofix context	pass	14s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148380992499	
+Record autofix metrics	pass	9s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381464082	
+Resolve event context	pass	6s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325951086/job/148380955373	
+Resolve Context	pass	6s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957160/job/148380981249	
+Resolve event context	pass	7s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957676/job/148381936408	
+Skip review (not opted in)	pass	4s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325955046/job/148381155003	
+Test job creation	pass	3s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325957528/job/148381590185	
+conformance / Backplane run-contract conformance	pass	21s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319064/job/148378902263	
+detect changed files	pass	15s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381197528	
+docs guard	pass	8s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381780797	
+emit-reference-run	pass	14s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319064/job/148378698551	
+generated delivery seal	pass	6s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381197465	
+github scripts tests	pass	13s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381780969	
+guard	pass	16s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325318407/job/148378697603	
+guard	pass	10s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325956394/job/148380978031	
+interop-self-check	pass	5s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325318392/job/148378696581	
+issue consistency	pass	8s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381471062	
+ledger validation	pass	11s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381780866	
+privilege environment gate	pass	3s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381471011	
+python ci / Validate inputs	pass	9s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381782183	
+python ci / lint-format	pass	25s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148382070004	
+python ci / logs summary	pass	13s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148383269514	
+python ci / select reusable CI scope	pass	11s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148382070109	
+python ci / typecheck-mypy	pass	21s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148382069899	
+resolve Gate PR context	pass	4s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148380990821	
+test-quality	pass	22s	https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148381781050	

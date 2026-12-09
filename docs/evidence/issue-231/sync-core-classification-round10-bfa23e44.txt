@@ -1,0 +1,7 @@
+# sync-core classification for PR #226 head bfa23e4492e116891810a4aa398843044a8dba49 — round 10
+
+Searched 2026-12-09T16:02:58Z (keepalive round 10):
+- PR #226 comments (gh pr view --comments, issues comments API): no `sync-core/v1 handoff` or completed classification comment for head `bfa23e44…` (CodeRabbit skip-review, gate-summary bot, keepalive fingerprints only).
+- Issue #227 latest sync-core handoff still references older head `44cbe48364c4` — stale.
+
+Required by #231: completed sync-core classification on a head regenerated from Workflows `source_commit` ≥ `844b30b16469…` that does not reopen N816/`summary`. **Not present** — PR #226 still records `source_commit` `a6ba221…` ([`pr-226-source-commit-round10.txt`](pr-226-source-commit-round10.txt)); Gate `summary` still fails (run [48325319097](https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097)).
