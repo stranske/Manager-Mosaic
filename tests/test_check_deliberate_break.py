@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 
 import pytest
-
 from scripts.check_deliberate_break import (
     _parse_key_values,
     _pytest_command,
