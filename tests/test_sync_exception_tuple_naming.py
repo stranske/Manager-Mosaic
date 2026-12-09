@@ -376,7 +376,47 @@ def _fetch_workflows_commit_ref(sha: str, ref_name: str) -> bool:
 
 
 _WORKFLOWS_FLOOR_ANCESTRY_REF = "refs/tmp/issue-231-workflows-floor"
+_WORKFLOWS_STALE_SOURCE_REF = "refs/tmp/issue-231-workflows-stale"
 _WORKFLOWS_SOURCE_CANDIDATE_REF = "refs/tmp/issue-231-workflows-source-candidate"
+
+
+def _ensure_workflows_issue_231_source_refs() -> bool:
+    """Fetch Workflows SHAs for issue #231 floor vs PR #226 stale snapshot comparisons."""
+    floor_ok = _fetch_workflows_commit_ref(
+        _ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
+        _WORKFLOWS_FLOOR_ANCESTRY_REF,
+    )
+    stale_ok = _fetch_workflows_commit_ref(
+        _SYNC_PR_226_STALE_WORKFLOWS_SOURCE,
+        _WORKFLOWS_STALE_SOURCE_REF,
+    )
+    return floor_ok and stale_ok
+
+
+def _workflows_git_show_text(workflows_ref: str, rel_path: str) -> str | None:
+    result = subprocess.run(
+        ["git", "show", f"{workflows_ref}:{rel_path}"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def _materialize_workflows_automation_files(directory: Path, workflows_ref: str) -> tuple[str, ...]:
+    written: list[str] = []
+    for rel_path in AUTOMATION_FILES:
+        text = _workflows_git_show_text(workflows_ref, rel_path)
+        if text is None:
+            continue
+        dest = directory / rel_path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8")
+        written.append(rel_path)
+    return tuple(written)
 
 
 def _workflows_source_satisfies_issue_231_floor(source: str) -> bool | None:
@@ -640,6 +680,70 @@ def test_issue_231_workflows_source_floor_satisfies_floor_requirement() -> None:
     if result is None:
         pytest.skip("Workflows remote unreachable from this runner")
     assert result is True
+
+
+def test_workflows_issue_231_floor_automation_scripts_pass_ruff_pep8_naming(
+    tmp_path: Path,
+) -> None:
+    """Maint-68 promote from #231 floor regenerates automation scripts that clear Gate N816."""
+    if not _ensure_workflows_issue_231_source_refs():
+        pytest.skip("Workflows remote unreachable from this runner")
+    materialized = _materialize_workflows_automation_files(
+        tmp_path,
+        _WORKFLOWS_FLOOR_ANCESTRY_REF,
+    )
+    assert materialized == AUTOMATION_FILES
+    targets = tuple(str(tmp_path / rel_path) for rel_path in materialized)
+    result = _run_ruff_pep8_naming(targets)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_workflows_stale_snapshot_automation_scripts_carry_pr_226_mixedcase() -> None:
+    """PR #226 still snapshots Workflows a6ba221, which ships the mixedCase aliases Gate rejects."""
+    if not _ensure_workflows_issue_231_source_refs():
+        pytest.skip("Workflows remote unreachable from this runner")
+    for rel_path, bad_alias in _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES:
+        text = _workflows_git_show_text(_WORKFLOWS_STALE_SOURCE_REF, rel_path)
+        assert text is not None, f"stale Workflows source must include {rel_path}"
+        assert bad_alias in text, (
+            f"stale Workflows source lost mixedCase alias {bad_alias!r} in {rel_path}; "
+            "update regression tuple if maint-68 already promoted"
+        )
+
+
+def test_issue_231_stale_pr_226_head_blocks_green_summary_acceptance(
+    tmp_path: Path,
+) -> None:
+    """Issue #231 Gate summary stays red on bfa23e44 until sync-core promote advances the source."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if not _sync_delivery_uses_stale_workflows_source():
+        pytest.skip("stale-head acceptance guard applies only before maint-68 floor promote")
+    if not _ensure_workflows_issue_231_source_refs():
+        pytest.skip("Workflows remote unreachable from this runner")
+
+    floor_paths = _materialize_workflows_automation_files(
+        tmp_path / "workflows-floor",
+        _WORKFLOWS_FLOOR_ANCESTRY_REF,
+    )
+    assert floor_paths == AUTOMATION_FILES
+    floor_targets = tuple(str(tmp_path / "workflows-floor" / rel_path) for rel_path in floor_paths)
+    floor_ruff = _run_ruff_pep8_naming(floor_targets)
+    assert floor_ruff.returncode == 0, floor_ruff.stdout + floor_ruff.stderr
+
+    delivery_root = tmp_path / "sync-delivery"
+    _extract_git_ref_into(delivery_root, _SYNC_WORKFLOWS_DELIVERY_REF)
+    delivery_ruff = _run_gate_lint_ruff(delivery_root)
+    combined = delivery_ruff.stdout + delivery_ruff.stderr
+    assert (
+        delivery_ruff.returncode != 0
+    ), "live sync delivery must still fail Gate lint-ruff pre-promote"
+    assert "N816" in combined
+
+    evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
+    assert evidence is not None
+    assert not _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence)
+    assert _sync_delivery_head_sha() == _SYNC_PR_226_STALE_DELIVERY_HEAD_SHA
 
 
 def test_maint_68_subset_promote_workflow_inputs_require_canary_evidence_json() -> None:
