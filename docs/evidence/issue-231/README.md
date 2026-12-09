@@ -76,4 +76,31 @@ Acceptance criterion A3 is **not met** (no classification for a regenerated head
 
 Acceptance criteria: **NOT MET** (blocked on external Maint 68 promote from `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
 
+## Round 3 — keepalive 2026-12-09 (local closer, branch `cursor/issue-231`)
+
+### Task 1 — Maint 68 regen
+
+**Not done.** PR #226 head is still `b070adf7fffdfaedb2891d5dbb902f91e3c4835b` ([`pr-226-head-metadata-round3.json`](pr-226-head-metadata-round3.json)). No new `stranske/Manager-Mosaic` promote with Workflows source `844b30b16469…` or newer in [`maint68-recent-runs-round3.txt`](maint68-recent-runs-round3.txt) (latest Mosaic promote remains [48279404286](https://github.com/stranske/Workflows/actions/runs/48279404286) at `a6ba221…`).
+
+`gh workflow run "Maint 68 Sync Consumer Repos" … scope_head_sha=844b30b1…` was **refused** again by the orchestrator gh guard ([`maint68-dispatch-refused-round3.txt`](maint68-dispatch-refused-round3.txt)). **sync-core / owner** must dispatch the promote.
+
+### Task 2 — Gate checks (head still not regenerated)
+
+Re-ran issue-named commands on live head `b070adf7…`:
+
+- [`pr-checks-226-round3.txt`](pr-checks-226-round3.txt) — `summary` **fail** (Gate run [48279646273](https://github.com/stranske/Manager-Mosaic/actions/runs/48279646273))
+- [`gate-run-48279646273-round3.txt`](gate-run-48279646273-round3.txt) — `summary` job **failure** (job `148221465389`)
+
+Commands were executed and captured; acceptance criteria A1–A2 require a **regenerated** head and remain **not met**.
+
+### Task 3 — sync-core classification
+
+No new sync-core round comment on PR #226 for head `b070adf7…` (latest PR comment is still CodeRabbit / gate-summary bot traffic). Repair issue [#230](https://github.com/stranske/Manager-Mosaic/issues/230) remains OPEN with handoff fp `7bac15d2a7e5b403` on this head (`python ci / python 3.14` pre-existing), not the post-`844b30b1…` classification scoped in #231. Stale #227 handoff (`44cbe483…`) unchanged.
+
+Acceptance criterion A3 is **not met**.
+
+## Status
+
+Acceptance criteria: **NOT MET** (blocked on external Maint 68 promote from `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
+
 This directory records verification evidence only; it does not claim PR #226 passes Gate.
