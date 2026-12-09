@@ -13,19 +13,31 @@ Scope: regenerate `sync/workflows-delivery` on [PR #226](https://github.com/stra
 
 Issue #231 requires regeneration from `844b30b16469a6df4d0cbde1223a19913eba5f5b` or later. That dispatch was **not** observed on the live PR head.
 
-Dispatched agents cannot start `Maint 68 Sync Consumer Repos` on `stranske/Workflows` (orchestrator gh guard). **Owner / sync-core** must run:
+Dispatched agents cannot start `Maint 68 Sync Consumer Repos` on `stranske/Workflows` (orchestrator gh guard). **Owner / sync-core** must run promotion with Maint 71 canary evidence (omitting it fails immediately with `Promotion requires canary evidence`).
+
+For `phase=promote`, Maint 68 takes the compiled **source commit from `canary_evidence_json`**, not from `scope_head_sha` (Workflows `maint-68-sync-consumer-repos.yml` scope resolution). Issue #231 needs a plan whose evidence rows carry `source_commit` at `844b30b16469a6df4d0cbde1223a19913eba5f5b` or a later green `main` SHA that includes the snake_case template fix—not the older `a6ba221…` plan still on PR #226 ([promote run 48279404286](https://github.com/stranske/Workflows/actions/runs/48279404286) bound dispatch ref `844b30b1…` but promoted `a6ba221…` from stale evidence).
+
+**Obtain evidence** (see [CONSUMER_REPO_MAINTENANCE.md](https://github.com/stranske/Workflows/blob/main/docs/ops/CONSUMER_REPO_MAINTENANCE.md) Maint 68 phase chain):
+
+1. After a successful Maint 68 `phase=canary` at the intended Workflows source (`scope_head_sha` = target `main` commit, or wait for the daily `05:00` canary on green `main`), wait for Maint 71 `active_sync_hash=candidate` to finish with green required checks on every configured canary.
+2. Download artifact `sync-canary-evidence-premerge` from that Maint 71 run, e.g. `gh run download <maint71-run-id> -R stranske/Workflows -n sync-canary-evidence-premerge -D /tmp/maint71-evidence` and use `artifacts/sync-canary-evidence.json`.
+3. Confirm every evidence row shares one `plan_id`, `plan_scope: full`, and the same `source_commit` (the Workflows revision you intend to ship).
+
+**Subset promote** for this consumer only (still requires the full-plan evidence artifact for that `plan_id`):
 
 ```bash
+EVIDENCE="$(jq -c . /tmp/maint71-evidence/artifacts/sync-canary-evidence.json)"
 gh workflow run "Maint 68 Sync Consumer Repos" \
   --repo stranske/Workflows \
-  -f repos='stranske/Manager-Mosaic' \
+  --ref main \
   -f phase='promote' \
   -f delivery_scope='full' \
-  -f scope_head_sha='844b30b16469a6df4d0cbde1223a19913eba5f5b' \
+  -f repos='stranske/Manager-Mosaic' \
+  -f canary_evidence_json="$EVIDENCE" \
   -f dry_run=false
 ```
 
-(Use current green `stranske/Workflows` `main` SHA instead of `844b30b1…` when it is newer and green.)
+Maint 71 normally dispatches the same `canary_evidence_json` after exact-head Gate authorizes the candidate fleet; manual recovery uses the same inputs.
 
 After the run updates PR #226, re-capture the artifacts below for the **new** head SHA.
 
@@ -102,5 +114,32 @@ Acceptance criterion A3 is **not met**.
 ## Status
 
 Acceptance criteria: **NOT MET** (blocked on external Maint 68 promote from `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
+
+## Round 4 — keepalive 2026-12-09 (local closer, branch `cursor/issue-231`)
+
+### Task 1 — Maint 68 regen
+
+**Not done.** PR #226 head remains `b070adf7fffdfaedb2891d5dbb902f91e3c4835b` ([`pr-226-head-metadata-round4.json`](pr-226-head-metadata-round4.json)). [`maint68-recent-runs-round4.txt`](maint68-recent-runs-round4.txt) shows no new `stranske/Manager-Mosaic` promote with evidence-bound `source_commit` at `844b30b1…` or newer (latest Mosaic promote remains [48279404286](https://github.com/stranske/Workflows/actions/runs/48279404286) at `a6ba221…`).
+
+`gh workflow run … phase=promote` was **refused** by the orchestrator gh guard ([`maint68-dispatch-refused-round4.txt`](maint68-dispatch-refused-round4.txt)). **sync-core / owner** must promote with `canary_evidence_json` per the command block above.
+
+### Task 2 — Gate checks (head still not regenerated)
+
+Re-ran issue-named commands on live head `b070adf7…`:
+
+- [`pr-checks-226-round4.txt`](pr-checks-226-round4.txt) — `summary` **fail** (Gate run [48279646273](https://github.com/stranske/Manager-Mosaic/actions/runs/48279646273))
+- [`gate-run-48279646273-round4.txt`](gate-run-48279646273-round4.txt) — `summary` job **failure** (job `148221465389`)
+
+Acceptance criteria A1–A2 require a **regenerated** head and remain **not met**.
+
+### Task 3 — sync-core classification
+
+No completed sync-core classification comment on PR #226 for head `b070adf7…` (latest PR comment traffic is CodeRabbit / gate-summary bot only). Repair issue [#230](https://github.com/stranske/Manager-Mosaic/issues/230) remains OPEN on this head; stale #227 handoff unchanged.
+
+Acceptance criterion A3 is **not met**.
+
+## Status (round 4)
+
+Acceptance criteria: **NOT MET** (blocked on external Maint 68 promote with Maint 71 canary evidence for Workflows `source_commit` ≥ `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
 
 This directory records verification evidence only; it does not claim PR #226 passes Gate.
