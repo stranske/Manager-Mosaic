@@ -37,8 +37,9 @@ MARKER_RE = re.compile(
     r"(?:<!--\s*)?deliberate-break:\s*(?P<body>.*?)(?:\s*-->)?$",
     re.IGNORECASE,
 )
+_MARKER_KEY_NAMES = r"test-id|test-file|break-file|revert-file|command|test|file"
 MARKER_KEY_ASSIGNMENT_RE = re.compile(
-    r"(?:^|\s)(?:test-id|test-file|break-file|revert-file|command|test|file)\s*=",
+    rf"(?:^|\s)(?:\"(?:{_MARKER_KEY_NAMES})=|(?:{_MARKER_KEY_NAMES})\s*=)",
     re.IGNORECASE,
 )
 SECTION_HEADER_RE = re.compile(r"^#{2,6}\s+(.+?)\s*$", re.MULTILINE)

@@ -15,7 +15,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-_binascii_unicode_value_errors = (binascii.Error, UnicodeEncodeError, UnicodeDecodeError, ValueError)
+_binascii_unicode_value_errors = (
+    binascii.Error,
+    UnicodeEncodeError,
+    UnicodeDecodeError,
+    ValueError,
+)
 
 
 DEFAULT_TOKEN_BUDGET = 4000
