@@ -327,8 +327,52 @@ def _promote_bound_workflows_source_from_canary_evidence(evidence: dict) -> str 
     return mosaic_source
 
 
-def _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence: dict) -> bool:
-    """True when Maint 71 evidence can promote Manager-Mosaic off the stale a6ba221 plan."""
+def _fetch_workflows_commit_ref(sha: str, ref_name: str) -> bool:
+    result = subprocess.run(
+        [
+            "git",
+            "fetch",
+            "--depth",
+            "1",
+            _WORKFLOWS_REMOTE_URL,
+            f"{sha}:{ref_name}",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+    return result.returncode == 0
+
+
+_WORKFLOWS_FLOOR_ANCESTRY_REF = "refs/tmp/issue-231-workflows-floor"
+_WORKFLOWS_SOURCE_CANDIDATE_REF = "refs/tmp/issue-231-workflows-source-candidate"
+
+
+def _workflows_source_satisfies_issue_231_floor(source: str) -> bool | None:
+    """True when Workflows source includes issue #231 snake_case template (floor is ancestor)."""
+    if source == _ISSUE_231_WORKFLOWS_SOURCE_FLOOR:
+        return True
+    if source == _SYNC_PR_226_STALE_WORKFLOWS_SOURCE:
+        return False
+    if not _fetch_workflows_commit_ref(
+        _ISSUE_231_WORKFLOWS_SOURCE_FLOOR, _WORKFLOWS_FLOOR_ANCESTRY_REF
+    ):
+        return None
+    if not _fetch_workflows_commit_ref(source, _WORKFLOWS_SOURCE_CANDIDATE_REF):
+        return None
+    ancestry = _git_merge_base_is_ancestor(
+        _WORKFLOWS_FLOOR_ANCESTRY_REF,
+        _WORKFLOWS_SOURCE_CANDIDATE_REF,
+    )
+    if ancestry is None:
+        return None
+    return ancestry
+
+
+def _maint_68_canary_evidence_structural_promote_ready(evidence: dict) -> bool:
+    """Fleet-wide canary rows name Manager-Mosaic and agree on a single source_commit."""
     commits = _canary_evidence_source_commits(evidence)
     if len(commits) != 1:
         return False
@@ -340,6 +384,15 @@ def _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence: dict) -
         return False
     mosaic_source = _mosaic_source_commit_from_canary_evidence(evidence)
     return mosaic_source == source
+
+
+def _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence: dict) -> bool:
+    """True when Maint 71 evidence can promote Manager-Mosaic at Workflows source >= #231 floor."""
+    if not _maint_68_canary_evidence_structural_promote_ready(evidence):
+        return False
+    source = next(iter(_canary_evidence_source_commits(evidence)))
+    floor_ok = _workflows_source_satisfies_issue_231_floor(source)
+    return floor_ok is True
 
 
 def _sync_delivery_promote_bound_workflows_source() -> str | None:
@@ -509,6 +562,22 @@ def test_stale_pr_226_workflows_snapshot_differs_from_issue_231_floor() -> None:
     assert floor == _ISSUE_231_WORKFLOWS_SOURCE_FLOOR
 
 
+def test_stale_pr_226_workflows_snapshot_does_not_satisfy_issue_231_floor() -> None:
+    """Stale a6ba221 is not on the Workflows lineage that contains the #231 floor fix."""
+    result = _workflows_source_satisfies_issue_231_floor(_SYNC_PR_226_STALE_WORKFLOWS_SOURCE)
+    if result is None:
+        pytest.skip("Workflows remote unreachable from this runner")
+    assert result is False
+
+
+def test_issue_231_workflows_source_floor_satisfies_floor_requirement() -> None:
+    """Promote target SHA 844b30b1 must count as meeting the issue #231 source floor."""
+    result = _workflows_source_satisfies_issue_231_floor(_ISSUE_231_WORKFLOWS_SOURCE_FLOOR)
+    if result is None:
+        pytest.skip("Workflows remote unreachable from this runner")
+    assert result is True
+
+
 def test_maint_68_subset_promote_workflow_inputs_require_canary_evidence_json() -> None:
     """Promote binds source_commit from canary_evidence_json, not scope_head_sha alone (#231)."""
     assert "canary_evidence_json" in _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS
@@ -664,6 +733,13 @@ def test_sync_delivery_from_fixed_workflows_source_passes_gate_lint_ruff(
     source = _sync_delivery_workflows_source_commit()
     assert source is not None
     assert source != _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
+    floor_ok = _workflows_source_satisfies_issue_231_floor(source)
+    if floor_ok is None:
+        pytest.skip("Workflows remote unreachable from this runner")
+    assert floor_ok, (
+        "regenerated sync delivery must use Workflows source on or after issue #231 floor "
+        f"{_ISSUE_231_WORKFLOWS_SOURCE_FLOOR}, got {source}"
+    )
     bound_source = _sync_delivery_promote_bound_workflows_source()
     assert bound_source == source
     assert bound_source != _SYNC_PR_226_STALE_WORKFLOWS_SOURCE
