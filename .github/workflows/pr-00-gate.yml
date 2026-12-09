@@ -414,7 +414,7 @@ jobs:
         # rather than a hard failure here.
         run: |
           set -euo pipefail
-          python -m pip install --upgrade pip pytest "ruff==0.17.6"
+          python -m pip install --upgrade pip pytest
           # Install the project's DEPENDENCIES but not the project. The check reruns the named
           # test against an archived BASE revision on PYTHONPATH; a head distribution left in
           # site-packages is not shadowed by that archive root under a src/ layout, so the base
