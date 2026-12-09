@@ -350,3 +350,31 @@ Acceptance criterion A3 is **not met**.
 ## Status (round 11)
 
 Acceptance criteria: **NOT MET**. Blocked on sync-core Maint 68 **canary at Workflows `main` ≥ `844b30b1…`**, then Maint 71 evidence-backed **promote** for `stranske/Manager-Mosaic`, then green Gate `summary` and a sync-core classification on **that** head that does not reopen N816/`summary`.
+
+## Round 12 — keepalive 2026-12-09 (local closer, branch `cursor/issue-231`)
+
+### Task 1 — Maint 68 regen
+
+**Not done.** PR #226 head unchanged at `bfa23e4492e116891810a4aa398843044a8dba49` ([`pr-226-head-metadata-round12.json`](pr-226-head-metadata-round12.json)). Commit metadata still records Workflows **source** `a6ba22107f981e9531d41c71fbf39ae9530e3279` ([`pr-226-source-commit-round12.txt`](pr-226-source-commit-round12.txt)). Workflows `main` is `ff420d410daa…` (captured `2026-12-09T16:32:15Z`; past issue floor `844b30b16469…`). Maint 68 canary runs in [`maint68-recent-runs-round12.txt`](maint68-recent-runs-round12.txt) still bind `source=a6ba221…` only (latest canary [48329734215](https://github.com/stranske/Workflows/actions/runs/48329734215)). No Manager-Mosaic promote with `source_commit` ≥ `844b30b1…`.
+
+Agent promote dispatch at `844b30b1…` **refused** ([`maint68-dispatch-refused-round12.txt`](maint68-dispatch-refused-round12.txt)). **sync-core / owner** must run the promote block in Task 1 (Round 1) after Maint 68 canary + Maint 71 produce evidence rows with `source_commit` ≥ `844b30b16469…`.
+
+### Task 2 — Gate checks (head `bfa23e44…`, not regenerated at required source)
+
+Re-ran issue-named commands on live head `bfa23e44…` (`2026-12-09T16:32:15Z`):
+
+- [`pr-checks-226-round12.txt`](pr-checks-226-round12.txt) — `summary` **fail** (Gate run [48325319097](https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097))
+- [`gate-run-48325319097-round12.txt`](gate-run-48325319097-round12.txt) — run view; `summary` job **failure** (job `148383460722`, step “Enforce Gate success”; N816 lint-ruff on synced scripts)
+- [`gate-run-48325319097-summary-job-round12.txt`](gate-run-48325319097-summary-job-round12.txt) — summary job detail
+
+Commands executed and captured. Acceptance criteria A1–A2 require green `summary` on a head from `844b30b1…` and remain **not met**.
+
+### Task 3 — sync-core classification
+
+Latest sync-core handoff on [#227](https://github.com/stranske/Manager-Mosaic/issues/227#issuecomment-7556798750) for head `bfa23e44…` (round `20261209T154649Z`) is **unchanged** since round 11; still cites failing `summary` job [148383460722](https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148383460722). Captured in [`sync-core-classification-round12-bfa23e44.txt`](sync-core-classification-round12-bfa23e44.txt). N816/`summary` **still present** — does not satisfy A3 for the post-`844b30b1…` head.
+
+Acceptance criterion A3 is **not met**.
+
+## Status (round 12)
+
+Acceptance criteria: **NOT MET**. Blocked on sync-core Maint 68 **canary at Workflows `main` ≥ `844b30b1…`**, then Maint 71 evidence-backed **promote** for `stranske/Manager-Mosaic`, then green Gate `summary` and a sync-core classification on **that** head that does not reopen N816/`summary`.

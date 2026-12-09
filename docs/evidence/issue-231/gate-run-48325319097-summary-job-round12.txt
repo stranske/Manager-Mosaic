@@ -1,0 +1,46 @@
+
+X sync/workflows-delivery Gate stranske/Manager-Mosaic#226 · 48325319097
+Triggered via pull_request about 1 hour ago
+
+X summary in 37s (ID 148383460722)
+  ✓ Set up job
+  ✓ Mint GitHub App Token
+  ✓ Checkout workflow helpers
+  ✓ Setup API client
+  ✓ Set up Node
+  ✓ Install GitHub API dependencies
+  - Handle docs-only change
+  - Ensure docs-only fast-pass comment
+  ✓ Remove docs-only fast-pass comment when not needed
+  ✓ Discover Gate workflow runs
+  ✓ Download Gate artifacts
+  ✓ Load coverage summary snippet
+  ✓ Compute coverage stats
+  ✓ Summarize results
+  - Auto-apply autofix label for cosmetic failures
+  ✓ Prepare summary body
+  ✓ Compose PR summary comment
+  ✓ Append keepalive checklists
+  - Add autofix label status notes
+  ✓ Upload Gate summary artifact
+  ✓ Upload coverage stats artifact
+  - Upload coverage delta artifact
+  - Upload coverage summary artifact copy
+  ✓ Ensure consolidated summary comment
+  ✓ Report Gate commit status
+  X Enforce Gate success
+  - Post Set up Node
+  ✓ Post Checkout workflow helpers
+  ✓ Post Mint GitHub App Token
+  ✓ Complete job
+
+ANNOTATIONS
+X Process completed with exit code 1.
+summary: .github#22
+
+- Collected 1 Gate workflow runs for head bfa23e4492e116891810a4aa398843044a8dba49
+summary: .github#29
+
+
+To see the logs for the failed steps, try: gh run view --log-failed --job=148383460722
+View this run on GitHub: https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097
