@@ -20,13 +20,13 @@ For `phase=promote`, Maint 68 takes the compiled **source commit from `canary_ev
 **Obtain evidence** (see [CONSUMER_REPO_MAINTENANCE.md](https://github.com/stranske/Workflows/blob/main/docs/ops/CONSUMER_REPO_MAINTENANCE.md) Maint 68 phase chain):
 
 1. After a successful Maint 68 `phase=canary` at the intended Workflows source (`scope_head_sha` = target `main` commit, or wait for the daily `05:00` canary on green `main`), wait for Maint 71 `active_sync_hash=candidate` to finish with green required checks on every configured canary.
-2. Download artifact `sync-canary-evidence-premerge` from that Maint 71 run, e.g. `gh run download <maint71-run-id> -R stranske/Workflows -n sync-canary-evidence-premerge -D /tmp/maint71-evidence` and use `artifacts/sync-canary-evidence.json`.
+2. Download artifact `sync-canary-evidence-premerge` from that Maint 71 run, e.g. `gh run download <maint71-run-id> -R stranske/Workflows -n sync-canary-evidence-premerge -D /tmp/maint71-evidence` and use `sync-canary-evidence.json` at the extract root.
 3. Confirm every evidence row shares one `plan_id`, `plan_scope: full`, and the same `source_commit` (the Workflows revision you intend to ship).
 
 **Subset promote** for this consumer only (still requires the full-plan evidence artifact for that `plan_id`):
 
 ```bash
-EVIDENCE="$(jq -c . /tmp/maint71-evidence/artifacts/sync-canary-evidence.json)"
+EVIDENCE="$(jq -c . /tmp/maint71-evidence/sync-canary-evidence.json)"
 gh workflow run "Maint 68 Sync Consumer Repos" \
   --repo stranske/Workflows \
   --ref main \
@@ -197,3 +197,36 @@ Acceptance criterion A3 is **not met**.
 Acceptance criteria: **NOT MET** (blocked on sync-core Maint 68 promote once Maint 68 canary evidence includes Workflows `source_commit` ≥ `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
 
 This directory records verification evidence only; it does not claim PR #226 passes Gate.
+
+## Round 7 — keepalive 2026-12-09 (local closer, branch `cursor/issue-231`)
+
+### Doc fix — Maint 71 evidence paths (CodeRabbit #4857995082)
+
+Corrected recovery instructions: `gh run download … -n sync-canary-evidence-premerge` extracts `sync-canary-evidence.json` at the download root (Maint 71 does not retain an `artifacts/` prefix in the archive).
+
+### Task 1 — Maint 68 regen
+
+**Not done.** PR #226 head remains `b070adf7fffdfaedb2891d5dbb902f91e3c4835b` ([`pr-226-head-metadata-round7.json`](pr-226-head-metadata-round7.json)); delivery metadata still pins Workflows source `a6ba22107f981e9531d41c71fbf39ae9530e3279`.
+
+sync-core started [Maint 68 run 48324992023](https://github.com/stranske/Workflows/actions/runs/48324992023) (`Maint 68 promote … repos=stranske/Manager-Mosaic … a6ba221…`) during this round; job `Sync stranske/Manager-Mosaic` completed but did **not** advance the PR head past `b070adf7…`, and the run still used stale `source_commit` `a6ba221…`, not `844b30b1…`. Overall run **failure** on `Report sealed plans awaiting promotion`.
+
+Agent `gh workflow run … scope_head_sha=844b30b1…` was **refused** by the orchestrator gh guard ([`maint68-dispatch-refused-round7.txt`](maint68-dispatch-refused-round7.txt)). **sync-core / owner** must promote with `canary_evidence_json` whose rows carry `source_commit` ≥ `844b30b1…`.
+
+### Task 2 — Gate checks (head still not regenerated)
+
+Re-ran issue-named commands on live head `b070adf7…`:
+
+- [`pr-checks-226-round7.txt`](pr-checks-226-round7.txt) — `summary` **fail** (Gate run [48279646273](https://github.com/stranske/Manager-Mosaic/actions/runs/48279646273))
+- [`gate-run-48279646273-round7.txt`](gate-run-48279646273-round7.txt) — `summary` job **failure** (job `148221465389`)
+
+Acceptance criteria A1–A2 require a **regenerated** head at `844b30b1…` and remain **not met**.
+
+### Task 3 — sync-core classification
+
+No completed sync-core classification comment on PR #226 for head `b070adf7…`. Repair issue [#230](https://github.com/stranske/Manager-Mosaic/issues/230) remains OPEN; stale #227 handoff unchanged.
+
+Acceptance criterion A3 is **not met**.
+
+## Status (round 7)
+
+Acceptance criteria: **NOT MET** (blocked on sync-core Maint 68 promote with Maint 71 canary evidence for Workflows `source_commit` ≥ `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
