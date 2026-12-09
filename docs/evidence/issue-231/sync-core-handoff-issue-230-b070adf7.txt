@@ -1,0 +1,40 @@
+<!-- sync-core opener-first/v1 -->
+<!-- sync-core/v1 handoff fp=7bac15d2a7e5b403 -->
+## Why (verified evidence)
+**pre-existing** surfaced by sync-core on sync PR stranske/Manager-Mosaic#226 (head `b070adf7fffd`), round 20261209T103107Z.
+
+- Synced file: `tests/test_sync_exception_tuple_naming.py` (generated into the consumer by `.github/workflows/maint-68-sync-consumer-repos.yml` from `stranske/Workflows`).
+- The finding, quoted:
+
+> E               except ValueError:
+> E               except OSError as exc:
+> E                   raise CommandUnavailableError(exc) from exc
+> E                       "modulenotfounderror: yaml",
+> E                       "importerror: yaml",
+> E                       except OSError as exc:
+> E                           raise CommandUnavailableError(exc) from exc
+> E                       except OSError as exc:
+> E                           raise CommandUnavailableError(exc) from exc
+> E                   error = ImportError(
+> E                   raise RuntimeDependencyError(error) from error
+> E                   raise RuntimeDependencyError(exc) from exc
+
+Evidence:
+- https://github.com/stranske/Manager-Mosaic/actions/runs/48279646273/job/148220549919
+
+## Tasks
+- [ ] Fix the failure named in the title (`python ci / python 3.14`) at its source; the failing check's log is linked under Evidence and the sync PR is stranske/Manager-Mosaic#226.
+- [ ] Add or extend a test that reproduces the failure and passes after the fix (`pytest` or `node --test`, whichever the source uses).
+
+## Acceptance Criteria
+- Named gate: the check `python ci / python 3.14` passes on the regenerated sync PR stranske/Manager-Mosaic#226 (verify with `gh run view <run-id>` on the Evidence run) and the repository's test command passes locally.
+- Deliberate-break → revert: re-introduce the reported behaviour → confirm the named test FAILS → revert.
+- Live: the next sync-core round classifies stranske/Manager-Mosaic#226 without this finding.
+
+## Non-Goals
+- Do NOT edit the generated sync PR stranske/Manager-Mosaic#226 by hand; fix the source and let `.github/workflows/maint-68-sync-consumer-repos.yml` regenerate.
+- Do NOT bundle unrelated failures; one finding per issue.
+- No scaffolding / TODO-only changes; every task is a concrete edit verified by the gate above.
+
+_Surfaced by sync-core round 20261209T103107Z; the quoted finding is verbatim from the evidence links and was present on head `b070adf7fffd`. sync-core re-reads this issue every round and comments only when the sync PR head changes._
+<!-- workflow-source:local_request -->

@@ -48,6 +48,30 @@ The latest sync-core handoff on [#227](https://github.com/stranske/Manager-Mosai
 
 After Maint 68 regen at `844b30b1…`, capture the **next** completed sync-core classification here and confirm it does not reopen the `summary` / N816 finding for #226.
 
+## Round 2 — keepalive 2026-12-09 (local closer, branch `cursor/issue-231`)
+
+### Task 1 — Maint 68 regen
+
+**Not done.** PR #226 head is unchanged at `b070adf7fffdfaedb2891d5dbb902f91e3c4835b`; delivery metadata still pins Workflows source `a6ba22107f981e9531d41c71fbf39ae9530e3279`. No Maint 68 promote run lists `stranske/Manager-Mosaic` with source `844b30b16469…` or newer (see [`maint68-recent-runs-round2.txt`](maint68-recent-runs-round2.txt); latest Mosaic promote remains [48279404286](https://github.com/stranske/Workflows/actions/runs/48279404286) at `a6ba221…`).
+
+`gh workflow run "Maint 68 Sync Consumer Repos" … scope_head_sha=844b30b1…` was **refused** by the orchestrator gh guard in this dispatched agent ([`maint68-dispatch-refused-round2.txt`](maint68-dispatch-refused-round2.txt)). **sync-core / owner** must dispatch the promote; agents cannot start production Maint 68 here.
+
+### Task 2 — Gate checks (head still `b070adf7…`, not regenerated)
+
+Re-ran issue-named commands; head has **not** updated since Round 1:
+
+- [`pr-checks-226-round2.txt`](pr-checks-226-round2.txt) — `summary` **fail** (Gate run [48279646273](https://github.com/stranske/Manager-Mosaic/actions/runs/48279646273))
+- [`gate-run-48279646273-round2.txt`](gate-run-48279646273-round2.txt) — `summary` job **failure**
+- [`pr-226-head-metadata-round2.json`](pr-226-head-metadata-round2.json) — head unchanged
+
+Acceptance criteria A1–A2 require a **regenerated** head; they remain **not met**.
+
+### Task 3 — sync-core classification
+
+No new sync-core comment on PR #226 for head `b070adf7…`. sync-core repair issue [#230](https://github.com/stranske/Manager-Mosaic/issues/230) (OPEN) files a **pre-existing** `python ci / python 3.14` finding on this head — distinct from the required post-`844b30b1…` classification that must confirm N816/`summary` is not reopened. Captured in [`sync-core-handoff-issue-230-b070adf7.txt`](sync-core-handoff-issue-230-b070adf7.txt). Stale #227 handoff remains in [`sync-core-classification-stale.txt`](sync-core-classification-stale.txt).
+
+Acceptance criterion A3 is **not met** (no classification for a regenerated head; current handoffs do not satisfy the issue scope).
+
 ## Status
 
 Acceptance criteria: **NOT MET** (blocked on external Maint 68 promote from `844b30b1…`, then re-verify Gate `summary` and sync-core on the new head).
