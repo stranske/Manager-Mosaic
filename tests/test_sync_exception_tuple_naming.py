@@ -985,6 +985,29 @@ def test_maint_68_regeneration_passes_gate_lint_ruff_on_sync_delivery_overlay(
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_simulated_maint_68_floor_regen_on_stale_sync_delivery_passes_gate_lint_ruff(
+    tmp_path: Path,
+) -> None:
+    """Post-promote PR #226 head: sync delivery tree + Workflows #231 floor scripts clears summary lint."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if not _sync_delivery_uses_stale_workflows_source():
+        pytest.skip("floor regen simulation applies only while live sync delivery is stale")
+    if not _ensure_workflows_issue_231_source_refs():
+        pytest.skip("Workflows remote unreachable from this runner")
+
+    delivery_root = tmp_path / "delivery"
+    _extract_git_ref_into(delivery_root, _SYNC_WORKFLOWS_DELIVERY_REF)
+    materialized = _materialize_workflows_automation_files(
+        delivery_root,
+        _WORKFLOWS_FLOOR_ANCESTRY_REF,
+    )
+    assert materialized == AUTOMATION_FILES
+
+    result = _run_gate_lint_ruff(delivery_root)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_mixedcase_except_tuple_alias_fails_ruff_n816(tmp_path: Path) -> None:
     """Document the module-level mixedCase pattern flagged by Ruff N816 on sync PR #226."""
     bad_alias = "_jsonValu_ERRORS"
