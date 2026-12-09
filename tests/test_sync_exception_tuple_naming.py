@@ -24,6 +24,31 @@ def _assert_llm_provider_json_exception_group_is_snake_case() -> None:
 
 _AUTOMATION_RUFF_TARGETS = ("scripts", "tools", ".github/scripts")
 
+# MixedCase except-tuple aliases that failed Gate lint-ruff on sync PR #226 before maint-68
+# can regenerate the branch from a green main.
+_SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES: tuple[tuple[str, str], ...] = (
+    ("scripts/check_deliberate_break.py", "_subpsubpImpoOSEr_ERRORS"),
+    ("scripts/langchain/issue_pr_context.py", "_binaUnicUnicValu_ERRORS"),
+    ("scripts/langchain/progress_reviewer.py", "_jsonVali_ERRORS"),
+    ("scripts/ledger_validate.py", "_subpsubp_ERRORS"),
+    ("scripts/runner_lib/core.py", "_binaUnicValujson_ERRORS"),
+    ("scripts/sync_status_file_ignores.py", "_binaValu_ERRORS"),
+    ("scripts/sync_test_dependencies.py", "_confOSErUnic_ERRORS"),
+    ("scripts/sync_test_dependencies.py", "_InvaInvaValu_ERRORS"),
+    ("tools/llm_provider.py", "_jsonValu_ERRORS"),
+)
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "bad_alias"),
+    _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES,
+    ids=[f"{path}:{alias}" for path, alias in _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES],
+)
+def test_sync_pr_226_regression_alias_not_present(rel_path: str, bad_alias: str) -> None:
+    """Each site must stay fixed so maint-68 regeneration on sync PR #226 can pass summary."""
+    text = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+    assert bad_alias not in text, f"sync PR #226 N816 alias regressed in {rel_path}"
+
 
 def test_synced_exception_groups_pass_ruff_pep8_naming() -> None:
     """Reproduce Gate lint-ruff failures from sync PR #226 (issue #227).
