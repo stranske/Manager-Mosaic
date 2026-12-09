@@ -113,6 +113,16 @@ _ISSUE_231_WORKFLOWS_SOURCE_FLOOR = "844b30b16469a6df4d0cbde1223a19913eba5f5b"
 _SYNC_PR_226_STALE_WORKFLOWS_SOURCE = "a6ba22107f981e9531d41c71fbf39ae9530e3279"
 _MANAGER_MOSAIC_CONSUMER_REPO = "stranske/Manager-Mosaic"
 _CANARY_EVIDENCE_B64_PREFIX = "Canary evidence JSON (base64):"
+# Subset promote for PR #226: phase=promote ignores scope_head_sha and binds canary evidence rows.
+_MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS = frozenset(
+    {
+        "canary_evidence_json",
+        "delivery_scope",
+        "dry_run",
+        "phase",
+        "repos",
+    }
+)
 
 
 def _sync_workflows_delivery_ref_available() -> bool:
@@ -203,6 +213,21 @@ def _promote_bound_workflows_source_from_canary_evidence(evidence: dict) -> str 
         return next(iter(commits))
     mosaic_source = _mosaic_source_commit_from_canary_evidence(evidence)
     return mosaic_source
+
+
+def _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence: dict) -> bool:
+    """True when Maint 71 evidence can promote Manager-Mosaic off the stale a6ba221 plan."""
+    commits = _canary_evidence_source_commits(evidence)
+    if len(commits) != 1:
+        return False
+    source = next(iter(commits))
+    if source == _SYNC_PR_226_STALE_WORKFLOWS_SOURCE:
+        return False
+    repos = _canary_evidence_repos(evidence)
+    if _MANAGER_MOSAIC_CONSUMER_REPO not in repos:
+        return False
+    mosaic_source = _mosaic_source_commit_from_canary_evidence(evidence)
+    return mosaic_source == source
 
 
 def _sync_delivery_promote_bound_workflows_source() -> str | None:
@@ -328,6 +353,95 @@ def test_sync_delivery_stale_canary_evidence_omits_manager_mosaic_row() -> None:
     repos = _canary_evidence_repos(evidence)
     assert repos, "canary evidence must list at least one repo row"
     assert _MANAGER_MOSAIC_CONSUMER_REPO not in repos
+
+
+def test_maint_68_subset_promote_workflow_inputs_require_canary_evidence_json() -> None:
+    """Promote binds source_commit from canary_evidence_json, not scope_head_sha alone (#231)."""
+    assert "canary_evidence_json" in _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS
+    assert "scope_head_sha" not in _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS
+    assert frozenset(
+        {
+            "canary_evidence_json",
+            "delivery_scope",
+            "dry_run",
+            "phase",
+            "repos",
+        }
+    ) == _MAINT_68_MANAGER_MOSAIC_SUBSET_PROMOTE_INPUT_KEYS
+
+
+@pytest.mark.parametrize(
+    ("evidence", "ready"),
+    (
+        (
+            {
+                "results": [
+                    {
+                        "repo": "stranske/Travel-Plan-Permission",
+                        "source_commit": _SYNC_PR_226_STALE_WORKFLOWS_SOURCE,
+                    },
+                ],
+            },
+            False,
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "repo": _MANAGER_MOSAIC_CONSUMER_REPO,
+                        "source_commit": _SYNC_PR_226_STALE_WORKFLOWS_SOURCE,
+                    },
+                ],
+            },
+            False,
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "repo": "stranske/Travel-Plan-Permission",
+                        "source_commit": _ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
+                    },
+                ],
+            },
+            False,
+        ),
+        (
+            {
+                "results": [
+                    {
+                        "repo": _MANAGER_MOSAIC_CONSUMER_REPO,
+                        "source_commit": _ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
+                    },
+                    {
+                        "repo": "stranske/Travel-Plan-Permission",
+                        "source_commit": _ISSUE_231_WORKFLOWS_SOURCE_FLOOR,
+                    },
+                ],
+            },
+            True,
+        ),
+    ),
+    ids=[
+        "stale-fleet-no-mosaic",
+        "mosaic-row-still-stale-source",
+        "floor-source-without-mosaic-row",
+        "floor-fleet-includes-mosaic",
+    ],
+)
+def test_maint_68_canary_evidence_promote_readiness(evidence: dict, ready: bool) -> None:
+    assert _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence) is ready
+
+
+def test_sync_delivery_embedded_canary_not_ready_for_maint_68_promote_at_floor() -> None:
+    """Live PR #226 promote plan still blocks regen until sync-core supplies fresh Maint 71 JSON."""
+    if not _sync_workflows_delivery_ref_available():
+        pytest.skip(f"{_SYNC_WORKFLOWS_DELIVERY_REF} not available in this checkout")
+    if not _sync_delivery_uses_stale_workflows_source():
+        pytest.skip("embedded canary readiness check applies only on stale sync delivery head")
+    evidence = _parse_sync_delivery_canary_evidence(_sync_delivery_commit_message())
+    assert evidence is not None
+    assert not _maint_68_canary_evidence_promote_ready_for_manager_mosaic(evidence)
 
 
 def test_issue_231_sync_delivery_awaiting_maint_68_promote_from_workflows_floor() -> None:
