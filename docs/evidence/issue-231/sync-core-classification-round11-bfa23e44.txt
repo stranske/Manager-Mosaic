@@ -1,0 +1,24 @@
+# sync-core classification for PR #226 head bfa23e4492e116891810a4aa398843044a8dba49 — round 11
+
+Searched 2026-12-09T16:17:28Z (keepalive round 11):
+
+## Issue #227 — sync-core/v1 handoff (current head, **reopens** N816/`summary`)
+
+Comment id `7556798750`, created `2026-12-09T15:47:23Z`:
+
+```
+<!-- sync-core/v1 handoff fp=c2d376f180c9538a -->
+Reopened: this issue was closed as completed, but the same finding is still present on stranske/Manager-Mosaic#226 head `bfa23e4492e1` (round 20261209T154649Z). Failing check/thread: https://github.com/stranske/Manager-Mosaic/actions/runs/48325319097/job/148383460722
+```
+
+This is sync-core round output for head `bfa23e44…`, but it **reopens** the pre-existing `summary` / lint-ruff N816 finding — it does **not** satisfy #231 acceptance A3 (“does not reopen the pre-existing `summary` / N816 finding”).
+
+## PR #226 comments
+
+No completed “classification clear” comment on the PR itself (CodeRabbit, gate-summary bot, keepalive fingerprints only).
+
+## Required post-regen head
+
+Issue #231 still requires completed classification on a head regenerated from Workflows `source_commit` ≥ `844b30b16469…`. Live PR metadata still pins `a6ba221…` ([`pr-226-source-commit-round11.txt`](pr-226-source-commit-round11.txt)).
+
+**A3: NOT MET** for the required regenerated head; the #227 handoff documents the finding is **still present** on the current (stale-source) head.
