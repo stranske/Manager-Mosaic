@@ -22,23 +22,17 @@ def _assert_llm_provider_json_exception_group_is_snake_case() -> None:
     )
 
 
+_AUTOMATION_RUFF_TARGETS = ("scripts", "tools", ".github/scripts")
+
+
 def test_synced_exception_groups_pass_ruff_pep8_naming() -> None:
-    """Reproduce Gate lint-ruff N806/N816 failures from sync PR #226 (issue #227)."""
-    targets = [
-        "scripts",
-        "tools",
-        ".github/scripts",
-    ]
+    """Reproduce Gate lint-ruff failures from sync PR #226 (issue #227).
+
+    Runs the same full ``ruff check`` that Python CI applies to automation paths
+    so a mixedCase except-tuple alias cannot slip in via only N806/N816 selection.
+    """
     result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ruff",
-            "check",
-            "--select",
-            "N806,N816",
-            *targets,
-        ],
+        [sys.executable, "-m", "ruff", "check", *_AUTOMATION_RUFF_TARGETS],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
