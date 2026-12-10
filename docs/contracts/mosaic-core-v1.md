@@ -23,18 +23,24 @@ records. Evidence remains the existing
 | `thesis_check` | `thesis_id`, `claim_id`, `verdict`, `evidence_ids`, `checked_at`, `trigger_source_id` | An attributable evaluation of a specific criterion. |
 
 A Fact `value` is a JSON number, string, boolean, or numeric range object with
-`min` and `max`. Null and arrays are not assertions. A producer normalizes units,
-representation, and range ordering before export; consumers must also check
-`min <= max`. JSON Schema validates structure, not cross-field arithmetic.
+`min` and `max`. Null and arrays are not assertions. An optional non-empty string `unit`
+names the unit of `value` (for example `ratio_per_year`, where 0.0175 means 1.75% a
+year); a reader must not compare two numeric facts whose `unit` strings differ, and must
+not rescale a value. A producer normalizes units, representation, and range ordering
+before export; consumers must also check `min <= max`. JSON Schema validates structure,
+not cross-field arithmetic.
 `status` is `asserted`, `superseded`, or `retracted`. `period` is optional; examples
 are `2025-Q4` and `as_of:2025-12-31`. Generate `fact_id` deterministically from
 `(fact_key, entity_ref, period, normalized_value)` using an unambiguous canonical
 serialization. Consumers must not treat a changed value as the same fact.
 
 A Discrepancy carries the same join coordinates, including optional `period`.
-Its `fact_ids` are unique and nonempty. `numeric_delta`, `sign_conflict`, and
-`narrative_conflict` require at least two competing facts; `missing_in_source`
-may reference a single asserted fact. Severity is `low`, `normal`, or `high`;
+Its `fact_ids` are unique and nonempty. An optional `statements` array holds one
+object per producer, each with `producer`, `as_of`, `unit`, `values` (the statement's
+values in step order) and `fact_ids` (the facts those values came from, in the same
+order); every id in a statement's `fact_ids` also appears in the record's `fact_ids`.
+`numeric_delta`, `sign_conflict`, and `narrative_conflict` require at least two
+competing facts; `missing_in_source` may reference a single asserted fact. Severity is `low`, `normal`, or `high`;
 thresholds belong to consumer comparison policy. Status is `open`,
 `accepted_primary`, `immaterial`, or `resolved`. Every non-open status requires
 a nonempty `resolution_note`. The schema does not authorize an actor to resolve
@@ -71,35 +77,6 @@ fact/claim associations, and primary-document locators. This single-record
 schema cannot enforce cross-artifact referential integrity. Preserve evidence
 `method`, a present `excerpt` (text or explicit null), and page locators for
 paginated sources; an evidence ID alone is not proof of a navigable source.
-
-### Importer latest-statement comparison (manager-mosaic)
-
-The generic join above requires the same normalized `period` on both sides. An
-absent period is not a wildcard, so two facts with the same `fact_key` and
-`entity_ref` but different reporting dates are not a generic discrepancy pair.
-
-`mosaic-import` applies a separate, documented rule for management-fee
-statements: it groups tracked variables by `(entity_ref, ontology_key)`, keeps
-each producer's latest statement by greatest `as_of` (ties break on
-`document_id`), and compares those latest value lists pairwise. That comparison
-does **not** require matching `as_of` dates.
-
-Two comparison modes drive discrepancy output:
-
-| Mode | When it applies | Example |
-| --- | --- | --- |
-| `same_date` | Compared latest statements share the same `as_of` | Two producers both report 1.75% vs 1.25% on 2025-02-26. |
-| `cross_date` | Compared latest statements use different `as_of` dates | One producer reports on 2025-02-26 and another on 2025-01-23. |
-
-Unequal comparable statements are flagged under the modes where the numeric
-comparison fails. A single `numeric_delta` discrepancy lists `comparison_bases`
-with `same_date`, `cross_date`, or both, and carries each producer's original
-`as_of`, values, and linked fact IDs. The render-store thesis names the mode
-(for example, `Sources differ in cross-date comparisons.`). Equal latest
-statements agree across dates and do not emit a numeric discrepancy solely
-because the dates differ. Different `entity_ref` values or different
-`ontology_key` values are never compared; a single import batch must not mix
-unrelated funds.
 
 ## Manifest and delivery
 
