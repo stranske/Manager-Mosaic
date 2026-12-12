@@ -14,6 +14,12 @@ def test_openai_slot_pins_gpt_5_5() -> None:
     assert slot["model"] == "gpt-5.5"
 
 
+def test_no_slot_pins_gpt_5_4() -> None:
+    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    for index, slot in enumerate(config["slots"]):
+        assert slot.get("model") != "gpt-5.4", f"slots[{index}] pins gpt-5.4"
+
+
 def test_config_has_no_unmarked_gpt_5_4_mentions() -> None:
     lines = CONFIG_PATH.read_text(encoding="utf-8").splitlines()
     unmarked_mentions = [
