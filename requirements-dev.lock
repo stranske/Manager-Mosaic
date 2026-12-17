@@ -61,7 +61,7 @@ rpds-py==2026.6.3
     # via
     #   jsonschema
     #   referencing
-ruff==0.17.6
+ruff==0.17.7
     # via manager-mosaic (pyproject.toml)
 types-jsonschema==4.26.0.20261006
     # via manager-mosaic (pyproject.toml)
