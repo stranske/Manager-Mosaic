@@ -105,17 +105,26 @@ def test_mention_period_respects_inclusive_entry_range(period_id: str, outside: 
     assert [(v.record_id, v.message) for v in violations] == (expected if outside else [])
 
 
-def test_mention_accepts_distinct_period_ids_with_equal_sorts() -> None:
-    store = _typed_mention(period="quarter-letter")
-    template = store.periods[0]
+@pytest.mark.parametrize(
+    ("last", "period_id"),
+    [
+        ("2025Q2", "q1-report"),
+        ("2025Q2", "q2-report"),
+        ("q1-meeting", "q1-report"),
+    ],
+)
+def test_mention_accepts_distinct_period_ids_with_equal_sorts(last: str, period_id: str) -> None:
+    store = _typed_mention(period=period_id)
+    first_period, last_period = store.periods
     store = replace(
         store,
         periods=(
             *store.periods,
-            replace(template, id="quarter-meeting"),
-            replace(template, id="quarter-letter"),
+            replace(first_period, id="q1-meeting"),
+            replace(first_period, id="q1-report"),
+            replace(last_period, id="q2-report"),
         ),
-        entries=(replace(store.entries[0], last="quarter-meeting"),),
+        entries=(replace(store.entries[0], last=last),),
     )
 
     assert validate(store) == []

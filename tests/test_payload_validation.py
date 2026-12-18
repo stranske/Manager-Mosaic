@@ -26,6 +26,7 @@ def payload() -> dict[str, Any]:
     ("parts", "value", "message"),
     [
         (("entries", 0, "first"), "unknown", "referenced but not defined"),
+        (("entries", 0, "last"), "unknown", "referenced but not defined"),
         (("entries", 0, "last"), "2025Q1", "after last period"),
         (("entries", 0, "peak"), math.inf, "peak must be finite"),
         (("entries", 0, "flag"), "$B", "truncated currency"),
@@ -70,19 +71,22 @@ def test_raw_and_typed_apis_report_independent_semantics(
         ("2025Q2", "2025Q1", False),
         ("2025Q2", "2025Q2", False),
         ("2025Q2", "late", True),
-        ("quarter-meeting", "quarter-letter", False),
+        ("2025Q2", "q1-report", False),
+        ("2025Q2", "q2-report", False),
+        ("q1-meeting", "q1-report", False),
     ],
 )
 def test_mention_period_range_parity(
     payload: dict[str, Any], last: str, period_id: str, outside: bool
 ) -> None:
-    template = payload["periods"][0]
+    first_period, last_period = payload["periods"]
     payload["periods"].extend(
         [
-            dict(template, id="early", sort=0),
-            dict(template, id="late", sort=3),
-            dict(template, id="quarter-meeting"),
-            dict(template, id="quarter-letter"),
+            dict(first_period, id="early", sort=0),
+            dict(last_period, id="late", sort=3),
+            dict(first_period, id="q1-meeting"),
+            dict(first_period, id="q1-report"),
+            dict(last_period, id="q2-report"),
         ]
     )
     entry = payload["entries"][0]
