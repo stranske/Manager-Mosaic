@@ -235,16 +235,32 @@ def test_evaluate_claim_rejects_unorderable_period_when_only_matching_fact() -> 
 def test_evaluate_claim_rejects_unorderable_latest_period_with_supported_older_fact(
     claim: ThesisClaim,
 ) -> None:
-    facts = [
-        FactRecord("performance.irr", "fund-alpha", "2024Q4", 12.0, "ev-supported"),
-        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 8.0, "ev-raw"),
-    ]
+    older_supported = FactRecord("performance.irr", "fund-alpha", "2024Q4", 12.0, "ev-supported")
+    offending_period = "as_of:2025-03-31"
+    offending_evidence_id = "ev-raw"
+    latest_unorderable = FactRecord(
+        "performance.irr",
+        "fund-alpha",
+        offending_period,
+        8.0,
+        offending_evidence_id,
+    )
+    facts = [older_supported, latest_unorderable]
 
-    with pytest.raises(
-        ValueError,
-        match=(r"unsupported period label 'as_of:2025-03-31' " r"for evidence_id 'ev-raw'"),
-    ):
+    supported_check = evaluate_claim(claim, [older_supported])
+    assert supported_check.verdict == "supported"
+    assert supported_check.evidence_ids == ("ev-supported",)
+
+    with pytest.raises(ValueError) as exc_info:
         evaluate_claim(claim, facts)
+
+    message = str(exc_info.value)
+    assert offending_period in message
+    assert offending_evidence_id in message
+    assert message == (
+        f"unsupported period label {offending_period!r} "
+        f"for evidence_id {offending_evidence_id!r}"
+    )
 
 
 @pytest.mark.parametrize("claim", [_irr_min_claim(), _irr_max_claim()])
