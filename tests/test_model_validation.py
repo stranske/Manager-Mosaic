@@ -303,6 +303,17 @@ def test_fact_provenance_legacy_constructor_defaults_to_unknown() -> None:
     assert evaluate_claim(claim, []).contributing_facts == ()
 
 
+@pytest.mark.parametrize("period", ["", "   ", "\t"], ids=["empty", "spaces", "tab"])
+def test_fact_record_rejects_blank_period(period: str) -> None:
+    with pytest.raises(
+        ValueError,
+        match=r"period must be a non-blank string for evidence_id 'ev-blank'",
+    ):
+        FactRecord("metric", "entity", period, 1.0, "ev-blank")
+    control = FactRecord("metric", "entity", "2025Q1", 1.0, "ev-blank")
+    assert control.period == "2025Q1"
+
+
 @pytest.mark.parametrize("value", [True, False], ids=["true", "false"])
 def test_fact_record_rejects_boolean_value(value: Any) -> None:
     with pytest.raises(ValueError, match=f"fact value must be a finite number, got {value}"):

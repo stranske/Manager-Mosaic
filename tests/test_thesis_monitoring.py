@@ -211,7 +211,39 @@ def test_evaluate_claim_rejects_unorderable_period() -> None:
         FactRecord("performance.irr", "fund-alpha", "FY2025", 8.0, "ev-new"),
     ]
 
-    with pytest.raises(ValueError, match="unsupported period label.*FY2025"):
+    with pytest.raises(
+        ValueError,
+        match=r"unsupported period label 'FY2025' for evidence_id 'ev-new'",
+    ):
+        evaluate_claim(claim, facts)
+
+
+def test_evaluate_claim_rejects_unorderable_period_when_only_matching_fact() -> None:
+    claim = _irr_min_claim()
+    facts = [
+        FactRecord("performance.irr", "fund-alpha", "FY2025", 8.0, "ev-only"),
+    ]
+
+    with pytest.raises(
+        ValueError,
+        match=r"unsupported period label 'FY2025' for evidence_id 'ev-only'",
+    ):
+        evaluate_claim(claim, facts)
+
+
+@pytest.mark.parametrize("claim", [_irr_min_claim(), _irr_max_claim()])
+def test_evaluate_claim_rejects_unorderable_latest_period_with_supported_older_fact(
+    claim: ThesisClaim,
+) -> None:
+    facts = [
+        FactRecord("performance.irr", "fund-alpha", "2024Q4", 12.0, "ev-supported"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 8.0, "ev-raw"),
+    ]
+
+    with pytest.raises(
+        ValueError,
+        match=(r"unsupported period label 'as_of:2025-03-31' " r"for evidence_id 'ev-raw'"),
+    ):
         evaluate_claim(claim, facts)
 
 

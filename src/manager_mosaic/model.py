@@ -50,6 +50,11 @@ class FactRecord:
         _require_non_blank_id("fact_key", self.fact_key)
         _require_non_blank_id("entity_ref", self.entity_ref)
         _require_non_blank_id("evidence_id", self.evidence_id)
+        if not isinstance(self.period, str) or not self.period.strip():
+            raise ValueError(
+                f"period must be a non-blank string for evidence_id {self.evidence_id!r}, "
+                f"got {self.period!r}"
+            )
         if self.basis not in FACT_BASES:
             raise ValueError(
                 f"unsupported fact basis: {self.basis!r}; "
