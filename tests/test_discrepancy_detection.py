@@ -62,6 +62,15 @@ def test_detect_numeric_discrepancies_groups_equivalent_period_labels() -> None:
     assert set(discrepancies[0].values) == {12.0, 18.0}
 
 
+@pytest.mark.parametrize("period", ["", "  "], ids=["empty", "whitespace"])
+def test_fact_record_rejects_blank_period_at_construction(period: str) -> None:
+    with pytest.raises(
+        ValueError,
+        match=r"period must be a non-blank string for evidence_id 'ev-raw'",
+    ):
+        FactRecord("performance.irr", "fund-alpha", period, 12.0, "ev-raw")
+
+
 def test_unparseable_periods_still_group_by_exact_label() -> None:
     facts = [
         FactRecord("performance.irr", "fund-alpha", "FY2025", 12.0, "ev-a"),

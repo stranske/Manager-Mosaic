@@ -211,8 +211,72 @@ def test_evaluate_claim_rejects_unorderable_period() -> None:
         FactRecord("performance.irr", "fund-alpha", "FY2025", 8.0, "ev-new"),
     ]
 
-    with pytest.raises(ValueError, match="unsupported period label.*FY2025"):
+    with pytest.raises(
+        ValueError,
+        match=r"unsupported period label 'FY2025' for evidence_id 'ev-new'",
+    ):
         evaluate_claim(claim, facts)
+
+
+def test_evaluate_claim_rejects_unorderable_period_when_only_matching_fact() -> None:
+    claim = _irr_min_claim()
+    facts = [
+        FactRecord("performance.irr", "fund-alpha", "FY2025", 8.0, "ev-only"),
+    ]
+
+    with pytest.raises(
+        ValueError,
+        match=r"unsupported period label 'FY2025' for evidence_id 'ev-only'",
+    ):
+        evaluate_claim(claim, facts)
+
+
+@pytest.mark.parametrize("claim", [_irr_min_claim(), _irr_max_claim()])
+def test_evaluate_claim_rejects_unorderable_latest_period_with_supported_older_fact(
+    claim: ThesisClaim,
+) -> None:
+    older_supported = FactRecord("performance.irr", "fund-alpha", "2024Q4", 12.0, "ev-supported")
+    offending_period = "as_of:2025-03-31"
+    offending_evidence_id = "ev-raw"
+    latest_unorderable = FactRecord(
+        "performance.irr",
+        "fund-alpha",
+        offending_period,
+        8.0,
+        offending_evidence_id,
+    )
+    facts = [older_supported, latest_unorderable]
+
+    supported_check = evaluate_claim(claim, [older_supported])
+    assert supported_check.verdict == "supported"
+    assert supported_check.evidence_ids == ("ev-supported",)
+
+    with pytest.raises(ValueError) as exc_info:
+        evaluate_claim(claim, facts)
+
+    message = str(exc_info.value)
+    assert offending_period in message
+    assert offending_evidence_id in message
+    assert message == (
+        f"unsupported period label {offending_period!r} "
+        f"for evidence_id {offending_evidence_id!r}"
+    )
+
+
+def test_evaluate_claim_reports_blank_period_with_evidence_id() -> None:
+    """If construction allowed blank periods, chronology must still name the offending fact."""
+    claim = _irr_min_claim()
+    older_supported = FactRecord("performance.irr", "fund-alpha", "2024Q4", 12.0, "ev-supported")
+    blank_latest = FactRecord("performance.irr", "fund-alpha", "2025Q1", 8.0, "ev-blank")
+    object.__setattr__(blank_latest, "period", "")
+
+    assert evaluate_claim(claim, [older_supported]).verdict == "supported"
+
+    with pytest.raises(
+        ValueError,
+        match=r"unsupported period label '' for evidence_id 'ev-blank'",
+    ):
+        evaluate_claim(claim, [older_supported, blank_latest])
 
 
 @pytest.mark.parametrize("claim", [_irr_min_claim(), _irr_max_claim()])
