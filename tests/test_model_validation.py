@@ -78,6 +78,49 @@ def test_inverted_entry_period_range_is_reported() -> None:
     assert derive_gaps(broken) == ()
 
 
+@pytest.mark.parametrize(
+    ("period_id", "outside"),
+    [("early", True), ("2025Q1", False), ("2025Q2", False), ("late", True)],
+)
+def test_mention_period_respects_inclusive_entry_range(period_id: str, outside: bool) -> None:
+    store = _typed_mention(period=period_id)
+    template = store.periods[0]
+    store = replace(
+        store,
+        periods=(
+            *store.periods,
+            replace(template, id="early", sort=0),
+            replace(template, id="late", sort=3),
+        ),
+    )
+
+    violations = validate(store)
+
+    expected = [
+        (
+            "alpha-fund:mention[0]",
+            f"mention period {period_id!r} is outside entry range '2025Q1' to '2025Q2'",
+        )
+    ]
+    assert [(v.record_id, v.message) for v in violations] == (expected if outside else [])
+
+
+def test_mention_accepts_distinct_period_ids_with_equal_sorts() -> None:
+    store = _typed_mention(period="quarter-letter")
+    template = store.periods[0]
+    store = replace(
+        store,
+        periods=(
+            *store.periods,
+            replace(template, id="quarter-meeting"),
+            replace(template, id="quarter-letter"),
+        ),
+        entries=(replace(store.entries[0], last="quarter-meeting"),),
+    )
+
+    assert validate(store) == []
+
+
 def test_truncated_currency_suffix_is_reported() -> None:
     payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
     payload["entries"][0]["mentions"][0]["size"] = "$B"

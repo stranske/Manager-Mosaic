@@ -364,6 +364,32 @@ def _check_period_sort(
     return True
 
 
+def _check_mention_period_range(
+    violations: list[ValidationViolation],
+    record_id: str,
+    period_id: str,
+    first: str,
+    last: str,
+    unambiguous_sorts: Mapping[str, int | float | None],
+) -> None:
+    first_sort = unambiguous_sorts.get(first)
+    last_sort = unambiguous_sorts.get(last)
+    mention_sort = unambiguous_sorts.get(period_id)
+    if (
+        first_sort is not None
+        and last_sort is not None
+        and mention_sort is not None
+        and first_sort <= last_sort
+        and not first_sort <= mention_sort <= last_sort
+    ):
+        violations.append(
+            ValidationViolation(
+                record_id,
+                f"mention period {period_id!r} is outside entry range {first!r} to {last!r}",
+            )
+        )
+
+
 def _check_truncated_currency(
     violations: list[ValidationViolation],
     record_id: str,
@@ -384,21 +410,26 @@ def validate(store: Store) -> list[ValidationViolation]:
     violations: list[ValidationViolation] = []
     seen_ids: dict[str, str] = {}
 
-    periods_by_id = {item.id: item for item in store.periods}
-    period_ids = set(periods_by_id)
     document_names = {item.name for item in store.documents}
 
-    valid_period_sorts: dict[str, bool] = {}
+    period_sorts: dict[str, int | float | None] = {}
+    duplicate_period_ids: set[str] = set()
     for period_item in store.periods:
+        if period_item.id in seen_ids:
+            duplicate_period_ids.add(period_item.id)
         _append_duplicate(violations, seen_ids, period_item.id, "periods")
-        valid_period_sorts[period_item.id] = _check_period_sort(
-            violations, period_item.id, period_item.sort
-        )
+        valid_sort = _check_period_sort(violations, period_item.id, period_item.sort)
+        period_sorts[period_item.id] = period_item.sort if valid_sort else None
+    unambiguous_sorts = {
+        period_id: sort
+        for period_id, sort in period_sorts.items()
+        if period_id not in duplicate_period_ids
+    }
 
     for theme_item in store.themes:
         _append_duplicate(violations, seen_ids, theme_item.id, "themes")
         for period_ref in theme_item.periods:
-            if period_ref not in period_ids:
+            if period_ref not in period_sorts:
                 violations.append(
                     ValidationViolation(
                         theme_item.id,
@@ -418,29 +449,23 @@ def validate(store: Store) -> list[ValidationViolation]:
 
     for entry_item in store.entries:
         _append_duplicate(violations, seen_ids, entry_item.id, "entries")
-        if entry_item.first not in period_ids:
+        if entry_item.first not in period_sorts:
             violations.append(
                 ValidationViolation(
                     entry_item.id,
                     f"period {entry_item.first!r} referenced but not defined",
                 )
             )
-        if entry_item.last not in period_ids:
+        if entry_item.last not in period_sorts:
             violations.append(
                 ValidationViolation(
                     entry_item.id,
                     f"period {entry_item.last!r} referenced but not defined",
                 )
             )
-        first_period = periods_by_id.get(entry_item.first)
-        last_period = periods_by_id.get(entry_item.last)
-        if (
-            first_period is not None
-            and last_period is not None
-            and valid_period_sorts.get(entry_item.first, False)
-            and valid_period_sorts.get(entry_item.last, False)
-            and first_period.sort > last_period.sort
-        ):
+        first_sort = period_sorts.get(entry_item.first)
+        last_sort = period_sorts.get(entry_item.last)
+        if first_sort is not None and last_sort is not None and first_sort > last_sort:
             violations.append(
                 ValidationViolation(
                     entry_item.id,
@@ -486,13 +511,21 @@ def validate(store: Store) -> list[ValidationViolation]:
                         f"document {mention_item.src!r} referenced but not defined",
                     )
                 )
-            if mention_item.period not in period_ids:
+            if mention_item.period not in period_sorts:
                 violations.append(
                     ValidationViolation(
                         mention_id,
                         f"period {mention_item.period!r} referenced but not defined",
                     )
                 )
+            _check_mention_period_range(
+                violations,
+                mention_id,
+                mention_item.period,
+                entry_item.first,
+                entry_item.last,
+                unambiguous_sorts,
+            )
             _check_finite(violations, mention_id, "bps", mention_item.bps)
             _check_truncated_currency(violations, mention_id, "size", mention_item.size)
 
@@ -607,10 +640,6 @@ def validate_payload(payload: Mapping[str, Any]) -> list[ValidationViolation]:
             if isinstance(value, Mapping)
         ]
 
-    periods = {
-        item["id"]: item for _, item in records("periods") if isinstance(item.get("id"), str)
-    }
-
     def reference_ids(key: str, field: str) -> set[str] | None:
         collection = payload.get(key, [])
         if not isinstance(collection, list) or any(
@@ -623,12 +652,15 @@ def validate_payload(payload: Mapping[str, Any]) -> list[ValidationViolation]:
     period_reference_ids = reference_ids("periods", "id")
     documents = reference_ids("documents", "name")
     seen: set[str] = set()
+    duplicate_period_ids: set[str] = set()
     for collection in ("periods", "themes", "documents", "entries"):
         field = "name" if collection == "documents" else "id"
         for path, item in records(collection):
             identity = item.get(field)
             if isinstance(identity, str):
                 if identity in seen:
+                    if collection == "periods":
+                        duplicate_period_ids.add(identity)
                     violations.append(
                         ValidationViolation(
                             f"{path}.{field}", f"identifier {identity!r} defined twice"
@@ -642,12 +674,17 @@ def validate_payload(payload: Mapping[str, Any]) -> list[ValidationViolation]:
                 ValidationViolation(path, f"{kind} {value!r} referenced but not defined")
             )
 
-    valid_sorts: dict[str, bool] = {}
+    period_sorts: dict[str, int | float | None] = {}
     for path, item in records("periods"):
-        if "sort" in item:
-            safe = _check_period_sort(violations, f"{path}.sort", item["sort"])
-            if isinstance(item.get("id"), str):
-                valid_sorts[item["id"]] = safe
+        sort = item.get("sort")
+        valid_sort = "sort" in item and _check_period_sort(violations, f"{path}.sort", sort)
+        if period_reference_ids is not None and isinstance(item.get("id"), str):
+            period_sorts[item["id"]] = sort if valid_sort else None
+    unambiguous_sorts = {
+        period_id: sort
+        for period_id, sort in period_sorts.items()
+        if period_id not in duplicate_period_ids
+    }
     for path, item in records("themes"):
         refs = item.get("periods")
         if isinstance(refs, list):
@@ -658,17 +695,15 @@ def validate_payload(payload: Mapping[str, Any]) -> list[ValidationViolation]:
         for field in ("first", "last"):
             reference(item.get(field), f"{path}.{field}", period_reference_ids, "period")
         first, last = item.get("first"), item.get("last")
-        if (
-            period_reference_ids is not None
-            and isinstance(first, str)
-            and isinstance(last, str)
-            and valid_sorts.get(first, False)
-            and valid_sorts.get(last, False)
-            and periods[first]["sort"] > periods[last]["sort"]
-        ):
-            violations.append(
-                ValidationViolation(path, f"first period {first!r} is after last period {last!r}")
-            )
+        if isinstance(first, str) and isinstance(last, str):
+            first_sort = period_sorts.get(first)
+            last_sort = period_sorts.get(last)
+            if first_sort is not None and last_sort is not None and first_sort > last_sort:
+                violations.append(
+                    ValidationViolation(
+                        path, f"first period {first!r} is after last period {last!r}"
+                    )
+                )
         if "peak" in item:
             _check_finite(violations, f"{path}.peak", "peak", item["peak"])
         if isinstance(item.get("flag"), str):
@@ -697,7 +732,13 @@ def validate_payload(payload: Mapping[str, Any]) -> list[ValidationViolation]:
             if not isinstance(value, Mapping):
                 continue
             mention_path = f"{path}.mentions[{i}]"
-            reference(value.get("period"), f"{mention_path}.period", period_reference_ids, "period")
+            period_id = value.get("period")
+            period_path = f"{mention_path}.period"
+            reference(period_id, period_path, period_reference_ids, "period")
+            if isinstance(first, str) and isinstance(last, str) and isinstance(period_id, str):
+                _check_mention_period_range(
+                    violations, period_path, period_id, first, last, unambiguous_sorts
+                )
             reference(value.get("src"), f"{mention_path}.src", documents, "document")
             if "bps" in value:
                 _check_finite(violations, f"{mention_path}.bps", "bps", value["bps"])

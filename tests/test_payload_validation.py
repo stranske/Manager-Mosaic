@@ -43,6 +43,7 @@ def test_raw_and_typed_apis_report_independent_semantics(
 ) -> None:
     payload["themes"] = [{"id": "theme", "name": "Theme", "desc": "", "periods": ["2025Q1"]}]
     payload["entries"][0]["first"] = "2025Q2"
+    payload["entries"][0]["mentions"][0]["period"] = "2025Q2"
     target: Any = payload
     path = "$"
     for part in parts[:-1]:
@@ -60,6 +61,64 @@ def test_raw_and_typed_apis_report_independent_semantics(
     assert raw_violations[0].record_id == path
     assert message in raw_violations[0].message
     assert message in typed_violations[0].message
+
+
+@pytest.mark.parametrize(
+    ("last", "period_id", "outside"),
+    [
+        ("2025Q2", "early", True),
+        ("2025Q2", "2025Q1", False),
+        ("2025Q2", "2025Q2", False),
+        ("2025Q2", "late", True),
+        ("quarter-meeting", "quarter-letter", False),
+    ],
+)
+def test_mention_period_range_parity(
+    payload: dict[str, Any], last: str, period_id: str, outside: bool
+) -> None:
+    template = payload["periods"][0]
+    payload["periods"].extend(
+        [
+            dict(template, id="early", sort=0),
+            dict(template, id="late", sort=3),
+            dict(template, id="quarter-meeting"),
+            dict(template, id="quarter-letter"),
+        ]
+    )
+    entry = payload["entries"][0]
+    entry["last"] = last
+    entry["mentions"][0]["period"] = period_id
+
+    raw_violations = validate_payload(payload)
+    typed_violations = validate(Store.from_dict(payload))
+
+    message = f"mention period {period_id!r} is outside entry range '2025Q1' to {last!r}"
+    assert [(v.record_id, v.message) for v in raw_violations] == (
+        [("$.entries[0].mentions[0].period", message)] if outside else []
+    )
+    assert [(v.record_id, v.message) for v in typed_violations] == (
+        [("alpha-fund:mention[0]", message)] if outside else []
+    )
+
+
+@pytest.mark.parametrize(("duplicate_id", "sort"), [("2025Q1", 0), ("2025Q2", 1), ("late", 4)])
+def test_ambiguous_period_keeps_duplicate_diagnostic(
+    payload: dict[str, Any], duplicate_id: str, sort: int
+) -> None:
+    template = payload["periods"][0]
+    payload["periods"].extend(
+        [dict(template, id="late", sort=3), dict(template, id=duplicate_id, sort=sort)]
+    )
+    payload["entries"][0]["mentions"][0]["period"] = "late"
+
+    raw_violations = validate_payload(payload)
+    typed_violations = validate(Store.from_dict(payload))
+
+    message = f"identifier {duplicate_id!r} defined twice"
+    assert [(v.record_id, v.message) for v in raw_violations] == [("$.periods[3].id", message)]
+    assert [(v.record_id, v.message) for v in typed_violations] == [
+        (duplicate_id, f"{message} in periods")
+    ]
 
 
 @pytest.mark.parametrize("collection", ["periods", "themes", "documents", "entries"])
