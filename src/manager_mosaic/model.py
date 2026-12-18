@@ -678,8 +678,9 @@ def validate_payload(payload: Mapping[str, Any]) -> list[ValidationViolation]:
     for path, item in records("periods"):
         sort = item.get("sort")
         valid_sort = "sort" in item and _check_period_sort(violations, f"{path}.sort", sort)
-        if period_reference_ids is not None and isinstance(item.get("id"), str):
-            period_sorts[item["id"]] = sort if valid_sort else None
+        period_id = item.get("id")
+        if isinstance(period_id, str):
+            period_sorts[period_id] = sort if valid_sort else None
     unambiguous_sorts = {
         period_id: sort
         for period_id, sort in period_sorts.items()
@@ -695,7 +696,7 @@ def validate_payload(payload: Mapping[str, Any]) -> list[ValidationViolation]:
         for field in ("first", "last"):
             reference(item.get(field), f"{path}.{field}", period_reference_ids, "period")
         first, last = item.get("first"), item.get("last")
-        if isinstance(first, str) and isinstance(last, str):
+        if period_reference_ids is not None and isinstance(first, str) and isinstance(last, str):
             first_sort = period_sorts.get(first)
             last_sort = period_sorts.get(last)
             if first_sort is not None and last_sort is not None and first_sort > last_sort:

@@ -101,6 +101,24 @@ def test_mention_period_range_parity(
     )
 
 
+def test_resolved_mention_range_is_checked_with_an_unrelated_invalid_period(
+    payload: dict[str, Any],
+) -> None:
+    template = payload["periods"][0]
+    payload["periods"].extend([dict(template, id="late", sort=3), dict(template, id=None)])
+    payload["entries"][0]["mentions"][0]["period"] = "late"
+
+    violations = validate_payload(payload)
+
+    assert [(v.record_id, v.message) for v in violations] == [
+        ("$.periods[3].id", "None is not of type 'string'"),
+        (
+            "$.entries[0].mentions[0].period",
+            "mention period 'late' is outside entry range '2025Q1' to '2025Q2'",
+        ),
+    ]
+
+
 @pytest.mark.parametrize(("duplicate_id", "sort"), [("2025Q1", 0), ("2025Q2", 1), ("late", 4)])
 def test_ambiguous_period_keeps_duplicate_diagnostic(
     payload: dict[str, Any], duplicate_id: str, sort: int
