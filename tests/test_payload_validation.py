@@ -26,6 +26,7 @@ def payload() -> dict[str, Any]:
     ("parts", "value", "message"),
     [
         (("entries", 0, "first"), "unknown", "referenced but not defined"),
+        (("entries", 0, "last"), "unknown", "referenced but not defined"),
         (("entries", 0, "last"), "2025Q1", "after last period"),
         (("entries", 0, "peak"), math.inf, "peak must be finite"),
         (("entries", 0, "flag"), "$B", "truncated currency"),
@@ -43,6 +44,7 @@ def test_raw_and_typed_apis_report_independent_semantics(
 ) -> None:
     payload["themes"] = [{"id": "theme", "name": "Theme", "desc": "", "periods": ["2025Q1"]}]
     payload["entries"][0]["first"] = "2025Q2"
+    payload["entries"][0]["mentions"][0]["period"] = "2025Q2"
     target: Any = payload
     path = "$"
     for part in parts[:-1]:
@@ -60,6 +62,85 @@ def test_raw_and_typed_apis_report_independent_semantics(
     assert raw_violations[0].record_id == path
     assert message in raw_violations[0].message
     assert message in typed_violations[0].message
+
+
+@pytest.mark.parametrize(
+    ("last", "period_id", "outside"),
+    [
+        ("2025Q2", "early", True),
+        ("2025Q2", "2025Q1", False),
+        ("2025Q2", "2025Q2", False),
+        ("2025Q2", "late", True),
+        ("2025Q2", "q1-report", False),
+        ("2025Q2", "q2-report", False),
+        ("q1-meeting", "q1-report", False),
+    ],
+)
+def test_mention_period_range_parity(
+    payload: dict[str, Any], last: str, period_id: str, outside: bool
+) -> None:
+    first_period, last_period = payload["periods"]
+    payload["periods"].extend(
+        [
+            dict(first_period, id="early", sort=0),
+            dict(last_period, id="late", sort=3),
+            dict(first_period, id="q1-meeting"),
+            dict(first_period, id="q1-report"),
+            dict(last_period, id="q2-report"),
+        ]
+    )
+    entry = payload["entries"][0]
+    entry["last"] = last
+    entry["mentions"][0]["period"] = period_id
+
+    raw_violations = validate_payload(payload)
+    typed_violations = validate(Store.from_dict(payload))
+
+    message = f"mention period {period_id!r} is outside entry range '2025Q1' to {last!r}"
+    assert [(v.record_id, v.message) for v in raw_violations] == (
+        [("$.entries[0].mentions[0].period", message)] if outside else []
+    )
+    assert [(v.record_id, v.message) for v in typed_violations] == (
+        [("alpha-fund:mention[0]", message)] if outside else []
+    )
+
+
+def test_resolved_mention_range_is_checked_with_an_unrelated_invalid_period(
+    payload: dict[str, Any],
+) -> None:
+    template = payload["periods"][0]
+    payload["periods"].extend([dict(template, id="late", sort=3), dict(template, id=None)])
+    payload["entries"][0]["mentions"][0]["period"] = "late"
+
+    violations = validate_payload(payload)
+
+    assert [(v.record_id, v.message) for v in violations] == [
+        ("$.periods[3].id", "None is not of type 'string'"),
+        (
+            "$.entries[0].mentions[0].period",
+            "mention period 'late' is outside entry range '2025Q1' to '2025Q2'",
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("duplicate_id", "sort"), [("2025Q1", 0), ("2025Q2", 1), ("late", 4)])
+def test_ambiguous_period_keeps_duplicate_diagnostic(
+    payload: dict[str, Any], duplicate_id: str, sort: int
+) -> None:
+    template = payload["periods"][0]
+    payload["periods"].extend(
+        [dict(template, id="late", sort=3), dict(template, id=duplicate_id, sort=sort)]
+    )
+    payload["entries"][0]["mentions"][0]["period"] = "late"
+
+    raw_violations = validate_payload(payload)
+    typed_violations = validate(Store.from_dict(payload))
+
+    message = f"identifier {duplicate_id!r} defined twice"
+    assert [(v.record_id, v.message) for v in raw_violations] == [("$.periods[3].id", message)]
+    assert [(v.record_id, v.message) for v in typed_violations] == [
+        (duplicate_id, f"{message} in periods")
+    ]
 
 
 @pytest.mark.parametrize("collection", ["periods", "themes", "documents", "entries"])

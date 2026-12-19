@@ -78,6 +78,58 @@ def test_inverted_entry_period_range_is_reported() -> None:
     assert derive_gaps(broken) == ()
 
 
+@pytest.mark.parametrize(
+    ("period_id", "outside"),
+    [("early", True), ("2025Q1", False), ("2025Q2", False), ("late", True)],
+)
+def test_mention_period_respects_inclusive_entry_range(period_id: str, outside: bool) -> None:
+    store = _typed_mention(period=period_id)
+    template = store.periods[0]
+    store = replace(
+        store,
+        periods=(
+            *store.periods,
+            replace(template, id="early", sort=0),
+            replace(template, id="late", sort=3),
+        ),
+    )
+
+    violations = validate(store)
+
+    expected = [
+        (
+            "alpha-fund:mention[0]",
+            f"mention period {period_id!r} is outside entry range '2025Q1' to '2025Q2'",
+        )
+    ]
+    assert [(v.record_id, v.message) for v in violations] == (expected if outside else [])
+
+
+@pytest.mark.parametrize(
+    ("last", "period_id"),
+    [
+        ("2025Q2", "q1-report"),
+        ("2025Q2", "q2-report"),
+        ("q1-meeting", "q1-report"),
+    ],
+)
+def test_mention_accepts_distinct_period_ids_with_equal_sorts(last: str, period_id: str) -> None:
+    store = _typed_mention(period=period_id)
+    first_period, last_period = store.periods
+    store = replace(
+        store,
+        periods=(
+            *store.periods,
+            replace(first_period, id="q1-meeting"),
+            replace(first_period, id="q1-report"),
+            replace(last_period, id="q2-report"),
+        ),
+        entries=(replace(store.entries[0], last=last),),
+    )
+
+    assert validate(store) == []
+
+
 def test_truncated_currency_suffix_is_reported() -> None:
     payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
     payload["entries"][0]["mentions"][0]["size"] = "$B"
@@ -301,6 +353,17 @@ def test_fact_provenance_legacy_constructor_defaults_to_unknown() -> None:
     assert result.verdict == "supported"
     assert all(f.basis == "unknown" for f in result.contributing_facts)
     assert evaluate_claim(claim, []).contributing_facts == ()
+
+
+@pytest.mark.parametrize("period", ["", "   ", "\t"], ids=["empty", "spaces", "tab"])
+def test_fact_record_rejects_blank_period(period: str) -> None:
+    with pytest.raises(
+        ValueError,
+        match=r"period must be a non-blank string for evidence_id 'ev-blank'",
+    ):
+        FactRecord("metric", "entity", period, 1.0, "ev-blank")
+    control = FactRecord("metric", "entity", "2025Q1", 1.0, "ev-blank")
+    assert control.period == "2025Q1"
 
 
 @pytest.mark.parametrize("value", [True, False], ids=["true", "false"])

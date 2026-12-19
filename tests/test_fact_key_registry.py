@@ -586,9 +586,17 @@ def test_fact_and_thesis_reject_blank_required_ids(
         return
 
     # Compatibility controls: valid legacy local inputs and legitimate optional IDs.
-    legacy_fact_a = FactRecord("legacy.unregistered_metric", "fund-alpha", "", 10.0, "ev-leg-a")
+    legacy_period = "legacy"
+    legacy_fact_a = FactRecord(
+        "legacy.unregistered_metric", "fund-alpha", legacy_period, 10.0, "ev-leg-a"
+    )
     legacy_fact_b = manager_mosaic.FactRecord(
-        "legacy.unregistered_metric", "fund-alpha", "", 20.0, "ev-leg-b", basis="observed"
+        "legacy.unregistered_metric",
+        "fund-alpha",
+        legacy_period,
+        20.0,
+        "ev-leg-b",
+        basis="observed",
     )
     padded_period_fact = ModelFactRecord(
         "performance.irr", "fund-alpha", " 2025q1 ", 12.0, "ev-padded"

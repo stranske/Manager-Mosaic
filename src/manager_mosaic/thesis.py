@@ -102,10 +102,16 @@ def evaluate_claim(
             evidence_ids=(),
         )
 
-    latest_period = max(period_chronology_key(fact.period) for fact in matching)
-    latest_facts = [
-        fact for fact in matching if period_chronology_key(fact.period) == latest_period
-    ]
+    period_keys: list[tuple[tuple[int, int, str], FactRecord]] = []
+    for fact in matching:
+        try:
+            period_keys.append((period_chronology_key(fact.period), fact))
+        except ValueError as exc:
+            raise ValueError(
+                f"unsupported period label {fact.period!r} for evidence_id {fact.evidence_id!r}"
+            ) from exc
+    latest_period = max(key for key, _ in period_keys)
+    latest_facts = [fact for key, fact in period_keys if key == latest_period]
     if claim.expected_pattern == "min":
         contradicted = [fact.value < claim.threshold for fact in latest_facts]
     elif claim.expected_pattern == "max":
