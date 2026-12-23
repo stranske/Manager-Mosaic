@@ -979,6 +979,113 @@ def test_additional_refusals_and_edge_cases(
     with pytest.raises(FactFileError, match="contiguous"):
         load_fact_file(step_gap_run)
 
+    def _assert_as_reported_refusal(
+        *,
+        run_name: str,
+        fact_overrides: dict[str, Any],
+        field_name: str,
+        raw_patch: str | None = None,
+        raw_replacement: str | None = None,
+    ) -> None:
+        bad_var_id = _make_var_id(f"as_reported:{run_name}")
+        run_dir, _, facts = _build_run_folder(
+            tmp_path,
+            name=run_name,
+            producer="stranske/Doc-Lineage",
+            source_filename="a.pdf",
+            source_bytes=f"{run_name}-bytes".encode(),
+            fact_specs=[
+                {
+                    "variable_id": bad_var_id,
+                    "value": 0.0155,
+                    "as_of": "2024-06-30",
+                    **fact_overrides,
+                }
+            ],
+        )
+        facts_path = run_dir / "facts.json"
+        if raw_patch is not None:
+            assert raw_replacement is not None
+            facts_path.write_text(
+                facts_path.read_text(encoding="utf-8").replace(raw_patch, raw_replacement),
+                encoding="utf-8",
+            )
+        out_dir = tmp_path / f"out_{run_name}"
+
+        with pytest.raises(FactFileError, match=field_name) as exc_info:
+            load_fact_file(run_dir)
+        error_text = str(exc_info.value)
+        assert bad_var_id in error_text
+        assert facts[0]["variable_id"] == bad_var_id
+
+        rc = main([str(run_dir), "--output", str(out_dir)])
+        captured = capsys.readouterr()
+        assert rc == 2
+        assert field_name in captured.err
+        assert bad_var_id in captured.err
+        assert not out_dir.exists()
+
+    _assert_as_reported_refusal(
+        run_name="bool_as_reported_value",
+        fact_overrides={
+            "as_reported_value": True,
+            "as_reported_unit": "percent_per_year",
+        },
+        field_name="as_reported_value",
+    )
+    _assert_as_reported_refusal(
+        run_name="string_as_reported_value",
+        fact_overrides={
+            "as_reported_value": "1.55",
+            "as_reported_unit": "percent_per_year",
+        },
+        field_name="as_reported_value",
+    )
+    _assert_as_reported_refusal(
+        run_name="empty_as_reported_unit",
+        fact_overrides={
+            "as_reported_value": 1.55,
+            "as_reported_unit": "",
+        },
+        field_name="as_reported_unit",
+    )
+    _assert_as_reported_refusal(
+        run_name="array_as_reported_unit",
+        fact_overrides={
+            "as_reported_value": 1.55,
+            "as_reported_unit": "percent_per_year",
+        },
+        field_name="as_reported_unit",
+        raw_patch='"as_reported_unit": "percent_per_year"',
+        raw_replacement='"as_reported_unit": ["percent_per_year"]',
+    )
+    _assert_as_reported_refusal(
+        run_name="null_as_reported_value",
+        fact_overrides={
+            "as_reported_value": None,
+            "as_reported_unit": "percent_per_year",
+        },
+        field_name="as_reported_value",
+    )
+    _assert_as_reported_refusal(
+        run_name="nonfinite_float_as_reported_value",
+        fact_overrides={
+            "as_reported_value": 1.55,
+            "as_reported_unit": "percent_per_year",
+        },
+        field_name="as_reported_value",
+        raw_patch='"as_reported_value": 1.55',
+        raw_replacement='"as_reported_value": 1e400',
+    )
+    _assert_as_reported_refusal(
+        run_name="overflow_int_as_reported_value",
+        fact_overrides={
+            "as_reported_value": 10**400,
+            "as_reported_unit": "percent_per_year",
+        },
+        field_name="as_reported_value",
+    )
+
     # Equal as_of tie-break picks document_id sorting last
     run_tie_1, sha_1, _ = _build_run_folder(
         tmp_path,
@@ -1708,3 +1815,42 @@ def test_evidence_document_ref_omitted_is_accepted(tmp_path: Path) -> None:
 
     counts = import_runs([run_dir], out_dir)
     assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
+
+
+def test_two_tier_valid_reported_percentages_still_import(tmp_path: Path) -> None:
+    run_dir, _, _ = _build_run_folder(
+        tmp_path,
+        name="two_tier_reported",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=b"%PDF-1.4 two-tier reported fee schedule\n",
+        fact_specs=[
+            {
+                "value": 0.0175,
+                "as_reported_value": 1.75,
+                "as_reported_unit": "percent_per_year",
+                "as_of": "2024-06-30",
+                "step": 0,
+                "step_label": "Commitment Period",
+            },
+            {
+                "value": 0.0125,
+                "as_reported_value": 1.25,
+                "as_reported_unit": "percent_per_year",
+                "as_of": "2024-06-30",
+                "step": 1,
+                "step_label": "Post-Commitment Period",
+            },
+        ],
+    )
+    out_dir = tmp_path / "out"
+
+    counts = import_runs([run_dir], out_dir)
+    assert counts == {"groups": 1, "facts": 2, "discrepancies": 0}
+
+    render_store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    (entry,) = render_store["entries"]
+    assert entry["thesis"] == (
+        "Single producer (uncorroborated). "
+        "stranske/Doc-Lineage (2024-06-30): 1.75% a year, then 1.25% a year."
+    )
