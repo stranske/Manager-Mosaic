@@ -393,3 +393,49 @@ def test_same_as_of_is_ordered_by_document_id_like_the_importer() -> None:
     hidden = _statements_not_shown(statements)
 
     assert [(item["sha256"], item["shown_instead"]) for item in hidden] == [("y", "x")]
+
+
+def test_explicit_replacement_beats_document_id_in_summary() -> None:
+    from manager_mosaic.run import _statements_not_shown
+
+    old_var = "var:fee-17"
+    statements = [
+        {
+            "sha256": "high-doc",
+            "producer": "doc-lineage",
+            "as_of": "2025-01-23",
+            "document_id": "document:zzzzfee17",
+            "facts": [{"variable_id": old_var, "value": 0.017}],
+        },
+        {
+            "sha256": "low-doc",
+            "producer": "doc-lineage",
+            "as_of": "2025-01-23",
+            "document_id": "document:aaaafee155",
+            "facts": [
+                {
+                    "variable_id": "var:fee-155",
+                    "value": 0.0155,
+                    "supersedes_variable_id": old_var,
+                }
+            ],
+        },
+    ]
+
+    hidden = _statements_not_shown(statements)
+    assert [(item["sha256"], item["shown_instead"]) for item in hidden] == [("high-doc", "low-doc")]
+
+    unlinked = [
+        {
+            **statement,
+            "facts": [
+                {key: value for key, value in fact.items() if key != "supersedes_variable_id"}
+                for fact in statement["facts"]
+            ],
+        }
+        for statement in statements
+    ]
+    hidden_unlinked = _statements_not_shown(unlinked)
+    assert [(item["sha256"], item["shown_instead"]) for item in hidden_unlinked] == [
+        ("low-doc", "high-doc")
+    ]

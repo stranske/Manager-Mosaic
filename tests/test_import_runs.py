@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -27,6 +29,10 @@ MOSAIC_CORE_SCHEMA_PATH = (
     REPO_ROOT / "docs" / "contracts" / "schemas" / "mosaic-core-v1.schema.json"
 )
 FUND_REF = "fund:summit_arc_special_situations"
+BPEA_ENTITY = "fund:bpea_private_equity_fund_ix"
+_EXPLICIT_REPLACE_AS_OF = "2025-01-23"
+_DOC_LINEAGE_REAL = UPSTREAM_DIR / "doc-lineage-real-documents"
+_INV_MAN_REAL = UPSTREAM_DIR / "inv-man-intake-real-documents"
 
 
 def _make_var_id(seed: str) -> str:
@@ -88,6 +94,8 @@ def _build_run_folder(
             fact["step"] = spec["step"]
         if "step_label" in spec:
             fact["step_label"] = spec["step_label"]
+        if "supersedes_variable_id" in spec:
+            fact["supersedes_variable_id"] = spec["supersedes_variable_id"]
         facts.append(fact)
 
     payload: dict[str, Any] = {
@@ -336,6 +344,132 @@ def test_older_statement_from_same_producer_is_superseded(tmp_path: Path, older_
     assert [period["id"] for period in render_store["periods"]] == ["2024-06-30", "2026-03-04"]
     assert old_facts[0]["evidence"]["evidence_id"] not in render_store_text
     assert old_facts[0]["evidence"]["source_id"] not in render_store_text
+
+
+def _fixture_fact(run_dir: Path, fact_index: int = 0) -> dict[str, Any]:
+    payload = json.loads((run_dir / "facts.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(payload["facts"][fact_index])
+
+
+def _write_run_from_fixture_source(
+    tmp_path: Path,
+    name: str,
+    *,
+    fixture_dir: Path,
+    producer: str,
+    facts: list[dict[str, Any]],
+) -> Path:
+    run_dir = tmp_path / name
+    shutil.copytree(fixture_dir / "source", run_dir / "source")
+    payload = {
+        "schema_version": "fact-set/v1",
+        "producer": producer,
+        "dictionary_version": "1",
+        "facts": facts,
+    }
+    (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return run_dir
+
+
+def _bpea_explicit_replacement_runs(
+    tmp_path: Path,
+    *,
+    link_replacement: bool,
+) -> tuple[Path, Path, Path, dict[str, Any], dict[str, Any], str, str]:
+    """Two Doc-Lineage fee docs (1.7% then 1.55%) plus Inv-Man-Intake for comparison."""
+    fee_17 = _fixture_fact(_INV_MAN_REAL)
+    fee_155 = _fixture_fact(_DOC_LINEAGE_REAL)
+    fee_17["entity_ref"] = BPEA_ENTITY
+    fee_17["as_of"] = _EXPLICIT_REPLACE_AS_OF
+    fee_155["entity_ref"] = BPEA_ENTITY
+    fee_155["as_of"] = _EXPLICIT_REPLACE_AS_OF
+    if link_replacement:
+        fee_155["supersedes_variable_id"] = fee_17["variable_id"]
+    else:
+        fee_155.pop("supersedes_variable_id", None)
+
+    run_17 = _write_run_from_fixture_source(
+        tmp_path,
+        "run_dl_fee_17",
+        fixture_dir=_INV_MAN_REAL,
+        producer="stranske/Doc-Lineage",
+        facts=[fee_17],
+    )
+    run_155 = _write_run_from_fixture_source(
+        tmp_path,
+        "run_dl_fee_155",
+        fixture_dir=_DOC_LINEAGE_REAL,
+        producer="stranske/Doc-Lineage",
+        facts=[fee_155],
+    )
+    run_im = tmp_path / "run_inv_man"
+    shutil.copytree(_INV_MAN_REAL, run_im)
+    return run_17, run_155, run_im, fee_17, fee_155, fee_17["document_id"], fee_155["document_id"]
+
+
+@pytest.mark.parametrize("run_order", ["new_first", "old_first"], ids=["new-first", "old-first"])
+def test_explicit_replacement_beats_document_id_tiebreak(tmp_path: Path, run_order: str) -> None:
+    run_17, run_155, run_im, fee_17, fee_155, doc_id_17, doc_id_155 = (
+        _bpea_explicit_replacement_runs(tmp_path, link_replacement=True)
+    )
+    assert doc_id_17 > doc_id_155
+
+    ordered_runs = (
+        [run_155, run_17, run_im] if run_order == "new_first" else [run_17, run_155, run_im]
+    )
+    out_dir = tmp_path / f"out_{run_order}"
+    counts = import_runs(ordered_runs, out_dir)
+    assert counts == {"groups": 1, "facts": 3, "discrepancies": 1}
+
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    fact_records = [rec for rec in records if rec["record_type"] == "fact"]
+    discrepancy = [rec for rec in records if rec["record_type"] == "discrepancy"][0]
+
+    old_dl_record = next(
+        rec
+        for rec in fact_records
+        if rec["producer"] == "stranske/Doc-Lineage" and rec["document_id"] == doc_id_17
+    )
+    new_record = next(
+        rec for rec in fact_records if rec["source_variable_id"] == fee_155["variable_id"]
+    )
+    im_record = next(rec for rec in fact_records if rec["producer"] == "stranske/Inv-Man-Intake")
+    assert old_dl_record["status"] == "superseded"
+    assert new_record["status"] == "asserted"
+    assert im_record["status"] == "asserted"
+    assert old_dl_record["fact_id"] not in discrepancy["fact_ids"]
+    assert new_record["fact_id"] in discrepancy["fact_ids"]
+    assert len(discrepancy["fact_ids"]) == 2
+
+    dl_statement = next(
+        stmt for stmt in discrepancy["statements"] if stmt["producer"] == "stranske/Doc-Lineage"
+    )
+    assert dl_statement["as_of"] == _EXPLICIT_REPLACE_AS_OF
+    assert dl_statement["values"] == [fee_155["value"]]
+
+    render_store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    mentions = render_store["entries"][0]["mentions"]
+    assert len(mentions) == 2
+    mention_values = {mention["value"] for mention in mentions}
+    assert mention_values == {fee_155["value"], fee_17["value"]}
+
+    run_unlinked, run_unlinked_155, run_unlinked_im, _, _, _, _ = _bpea_explicit_replacement_runs(
+        tmp_path / f"control_{run_order}", link_replacement=False
+    )
+    out_unlinked = tmp_path / "out_unlinked"
+    import_runs([run_unlinked, run_unlinked_155, run_unlinked_im], out_unlinked)
+    unlinked_records = _load_jsonl(out_unlinked / "mosaic-records.jsonl")
+    unlinked_facts = [rec for rec in unlinked_records if rec["record_type"] == "fact"]
+    linked_winner = next(
+        rec
+        for rec in unlinked_facts
+        if rec["producer"] == "stranske/Doc-Lineage" and rec["document_id"] == doc_id_17
+    )
+    linked_loser = next(
+        rec for rec in unlinked_facts if rec["source_variable_id"] == fee_155["variable_id"]
+    )
+    assert linked_winner["status"] == "asserted"
+    assert linked_loser["status"] == "superseded"
 
 
 @pytest.mark.parametrize(

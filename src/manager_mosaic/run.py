@@ -20,6 +20,10 @@ from manager_mosaic.extract_folder import (
     _NoPdfsFoundError,
     extract_folder,
 )
+from manager_mosaic.importer import (
+    _candidates_after_explicit_replacement,
+    _pick_latest_by_as_of_document_id,
+)
 
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
@@ -60,7 +64,8 @@ def _read_fee_facts(run_dir: Path) -> tuple[str | None, list[dict[str, Any]]]:
 def _statements_not_shown(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return fee statements that are not the latest of their producer.
 
-    Orders by ``(as_of, document_id)`` per producer, as the importer picks its winner.
+    Honors explicit ``supersedes_variable_id`` links, then ``(as_of, document_id)`` tie-breaks,
+    as the importer picks its winner.
     """
     by_producer: dict[str, list[dict[str, Any]]] = {}
     for statement in statements:
@@ -68,7 +73,8 @@ def _statements_not_shown(statements: list[dict[str, Any]]) -> list[dict[str, An
     hidden: list[dict[str, Any]] = []
     for producer in sorted(by_producer):
         candidates = by_producer[producer]
-        winner = max(candidates, key=lambda stmt: (stmt["as_of"], stmt["document_id"]))
+        eligible = _candidates_after_explicit_replacement(candidates)
+        winner = _pick_latest_by_as_of_document_id(eligible)
         for statement in candidates:
             if statement is winner:
                 continue
@@ -239,6 +245,7 @@ def run_manager(
                     "producer": producer or sub,
                     "as_of": str(first.get("as_of", record["as_of"])),
                     "document_id": str(first.get("document_id", "")),
+                    "facts": fee_facts,
                 }
             )
         if len(document_errors) == errors_before and len(fund["statements"]) == statements_before:
