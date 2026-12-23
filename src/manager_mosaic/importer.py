@@ -250,6 +250,44 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
                 )
             )
 
+        if "as_reported_value" in raw_fact:
+            as_reported_value = raw_fact["as_reported_value"]
+            if as_reported_value is not None and (
+                isinstance(as_reported_value, bool)
+                or not isinstance(as_reported_value, (int, float))
+            ):
+                raise FactFileError(
+                    _format_fact_error(
+                        facts_path,
+                        variable_id,
+                        f"as_reported_value must be a finite int or float, got {as_reported_value!r}",
+                    )
+                )
+            if as_reported_value is not None:
+                try:
+                    as_reported_finite = math.isfinite(as_reported_value)
+                except OverflowError:
+                    as_reported_finite = False
+                if not as_reported_finite:
+                    raise FactFileError(
+                        _format_fact_error(
+                            facts_path,
+                            variable_id,
+                            f"as_reported_value must be a finite int or float, got {as_reported_value!r}",
+                        )
+                    )
+
+        if "as_reported_unit" in raw_fact:
+            as_reported_unit = raw_fact["as_reported_unit"]
+            if not isinstance(as_reported_unit, str) or not as_reported_unit:
+                raise FactFileError(
+                    _format_fact_error(
+                        facts_path,
+                        variable_id,
+                        f"as_reported_unit must be a non-empty string, got {as_reported_unit!r}",
+                    )
+                )
+
         as_of = raw_fact["as_of"]
         if not _is_valid_iso_date(as_of):
             raise FactFileError(
