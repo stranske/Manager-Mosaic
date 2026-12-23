@@ -110,6 +110,33 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
     ]
 
 
+def test_valid_reported_percentage_displays_as_reported(tmp_path: Path) -> None:
+    doc_run = UPSTREAM_DIR / "doc-lineage-real-documents"
+    inv_run = UPSTREAM_DIR / "inv-man-intake-real-documents"
+
+    out_reported = tmp_path / "out_reported"
+    import_runs([doc_run, inv_run], out_reported)
+    store_reported = json.loads((out_reported / "render-store.json").read_text(encoding="utf-8"))
+    (entry_reported,) = store_reported["entries"]
+    assert "1.55% a year" in entry_reported["thesis"]
+
+    copied_run = tmp_path / "doc-lineage-omitted-reported"
+    shutil.copytree(doc_run, copied_run)
+    facts_path = copied_run / "facts.json"
+    payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    first_fact = payload["facts"][0]
+    assert first_fact["value"] == 0.0155
+    first_fact.pop("as_reported_value", None)
+    first_fact.pop("as_reported_unit", None)
+    facts_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    out_omitted = tmp_path / "out_omitted"
+    import_runs([copied_run, inv_run], out_omitted)
+    store_omitted = json.loads((out_omitted / "render-store.json").read_text(encoding="utf-8"))
+    (entry_omitted,) = store_omitted["entries"]
+    assert "0.0155 ratio_per_year" in entry_omitted["thesis"]
+
+
 def test_altered_unit_is_refused(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
