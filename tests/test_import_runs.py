@@ -925,6 +925,32 @@ def test_additional_refusals_and_edge_cases(
         raw_patch='"as_reported_unit": "percent_per_year"',
         raw_replacement='"as_reported_unit": ["percent_per_year"]',
     )
+    _assert_as_reported_refusal(
+        run_name="null_as_reported_value",
+        fact_overrides={
+            "as_reported_value": None,
+            "as_reported_unit": "percent_per_year",
+        },
+        field_name="as_reported_value",
+    )
+    _assert_as_reported_refusal(
+        run_name="nonfinite_float_as_reported_value",
+        fact_overrides={
+            "as_reported_value": 1.55,
+            "as_reported_unit": "percent_per_year",
+        },
+        field_name="as_reported_value",
+        raw_patch='"as_reported_value": 1.55',
+        raw_replacement='"as_reported_value": 1e400',
+    )
+    _assert_as_reported_refusal(
+        run_name="overflow_int_as_reported_value",
+        fact_overrides={
+            "as_reported_value": 10**400,
+            "as_reported_unit": "percent_per_year",
+        },
+        field_name="as_reported_value",
+    )
 
     # Equal as_of tie-break picks document_id sorting last
     run_tie_1, sha_1, _ = _build_run_folder(
