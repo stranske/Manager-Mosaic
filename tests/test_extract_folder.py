@@ -13,10 +13,8 @@ import pytest
 from manager_mosaic import extract_folder as extract_folder_module
 from manager_mosaic.documents import (
     WORKER_VERSION,
-    extract_printed_as_of,
     find_pdfs,
     resolve_as_of,
-    resolve_as_of_for_document,
     sha256_file,
 )
 from manager_mosaic.extract_folder import extract_folder, main
@@ -205,6 +203,8 @@ def test_second_run_does_not_rerun_documents(
     ],
 )
 def test_extract_printed_as_of_reads_labeled_dates(text: str, expected: str | None) -> None:
+    from manager_mosaic.documents import extract_printed_as_of
+
     assert extract_printed_as_of(text) == expected
 
 
@@ -215,6 +215,8 @@ def test_printed_document_date_beats_mtime_and_folder(
 ) -> None:
     del producers_installed
     import os
+
+    from manager_mosaic.documents import resolve_as_of_for_document
 
     manager_dir = tmp_path / "2098"
     manager_dir.mkdir()
@@ -314,6 +316,7 @@ def test_resolve_as_of_for_document_falls_back_when_cover_text_unavailable(
 ) -> None:
     """Printed-date path is skipped; filename → year folder → mtime order unchanged."""
     import manager_mosaic.documents as documents_module
+    from manager_mosaic.documents import resolve_as_of_for_document
 
     root = tmp_path / "mgr"
     root.mkdir()
