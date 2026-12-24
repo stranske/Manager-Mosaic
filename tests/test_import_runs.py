@@ -510,6 +510,19 @@ def test_latest_statements_explicit_replacement_beats_document_id_tiebreak(
     assert winner["values"] == [0.0155]
 
 
+def test_bpea_fixtures_latest_statements_honors_explicit_link(tmp_path: Path) -> None:
+    """Real-document BPEA pair: linked 1.55% beats higher document_id 1.7% at the same as_of."""
+    run_17, run_155, _, _, fee_155, doc_id_17, doc_id_155 = _bpea_explicit_replacement_runs(
+        tmp_path, link_replacement=True
+    )
+    assert doc_id_17 > doc_id_155
+
+    grouped = latest_statements(load_fact_file(run_17) + load_fact_file(run_155))
+    winner = grouped[(BPEA_ENTITY, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
+    assert winner["document_id"] == doc_id_155
+    assert winner["values"] == [fee_155["value"]]
+
+
 @pytest.mark.parametrize(
     "shared_document", [False, True], ids=["separate-documents", "shared-document"]
 )
