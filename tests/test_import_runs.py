@@ -473,17 +473,26 @@ def test_explicit_replacement_beats_document_id_tiebreak(tmp_path: Path, run_ord
     assert linked_loser["status"] == "superseded"
 
 
-def test_candidates_after_explicit_replacement_drops_superseded_statement() -> None:
+@pytest.mark.parametrize("internal_link", [False, True], ids=["external-only", "with-internal"])
+def test_candidates_after_explicit_replacement_drops_superseded_statement(
+    internal_link: bool,
+) -> None:
     old_var = _make_var_id("replacement-target")
+    replacement_var = _make_var_id("replacement")
     high_doc = "document:zzz-high-id"
     low_doc = "document:aaa-low-id"
     superseded_statement = {
         "document_id": high_doc,
         "facts": [{"variable_id": old_var}],
     }
+    replacement_facts = [{"variable_id": replacement_var, "supersedes_variable_id": old_var}]
+    if internal_link:
+        replacement_facts.append(
+            {"variable_id": _make_var_id("next-step"), "supersedes_variable_id": replacement_var}
+        )
     replacement_statement = {
         "document_id": low_doc,
-        "facts": [{"variable_id": _make_var_id("replacement"), "supersedes_variable_id": old_var}],
+        "facts": replacement_facts,
     }
     remaining = _candidates_after_explicit_replacement(
         [superseded_statement, replacement_statement]

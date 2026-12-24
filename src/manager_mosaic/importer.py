@@ -413,37 +413,26 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
     return validated
 
 
-def _explicitly_superseded_variable_ids(
-    candidates: Sequence[dict[str, Any]],
-) -> set[str]:
-    """Collect ``supersedes_variable_id`` targets declared on candidate statement facts."""
-    superseded: set[str] = set()
-    for statement in candidates:
-        for fact in statement.get("facts", ()):
-            link = fact.get("supersedes_variable_id")
-            if isinstance(link, str) and link:
-                superseded.add(link)
-    return superseded
-
-
-def _statement_variable_ids(statement: dict[str, Any]) -> set[str]:
-    return {fact["variable_id"] for fact in statement.get("facts", ())}
-
-
 def _candidates_after_explicit_replacement(
     candidates: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Drop statements replaced by an explicit ``supersedes_variable_id`` link in the same bucket."""
-    candidate_list = list(candidates)
-    replaced = _explicitly_superseded_variable_ids(candidate_list)
-    if not replaced:
-        return candidate_list
-    remaining = [
-        statement
-        for statement in candidate_list
-        if not (_statement_variable_ids(statement) & replaced)
-    ]
-    return remaining if remaining else candidate_list
+    """Drop statements explicitly replaced by another candidate in the same bucket."""
+    statements_by_variable: dict[str, set[int]] = {}
+    for index, statement in enumerate(candidates):
+        for fact in statement.get("facts", ()):
+            variable_id = fact.get("variable_id")
+            if isinstance(variable_id, str) and variable_id:
+                statements_by_variable.setdefault(variable_id, set()).add(index)
+
+    replaced: set[int] = set()
+    for index, statement in enumerate(candidates):
+        for fact in statement.get("facts", ()):
+            link = fact.get("supersedes_variable_id")
+            if isinstance(link, str) and link in statements_by_variable:
+                replaced.update(statements_by_variable[link] - {index})
+
+    remaining = [statement for index, statement in enumerate(candidates) if index not in replaced]
+    return remaining or list(candidates)
 
 
 def _pick_latest_by_as_of_document_id(candidates: Sequence[dict[str, Any]]) -> dict[str, Any]:
