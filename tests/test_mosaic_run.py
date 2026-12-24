@@ -395,47 +395,77 @@ def test_same_as_of_is_ordered_by_document_id_like_the_importer() -> None:
     assert [(item["sha256"], item["shown_instead"]) for item in hidden] == [("y", "x")]
 
 
-def test_explicit_replacement_beats_document_id_in_summary() -> None:
-    from manager_mosaic.run import _statements_not_shown
+@pytest.mark.parametrize("linked", [True, False], ids=["replacement", "unlinked"])
+def test_explicit_replacement_beats_document_id_in_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    import manager_mosaic.run as run_module
 
-    old_var = "var:fee-17"
-    statements = [
-        {
-            "sha256": "high-doc",
-            "producer": "doc-lineage",
-            "as_of": "2025-01-23",
-            "document_id": "document:zzzzfee17",
-            "facts": [{"variable_id": old_var, "value": 0.017}],
-        },
-        {
-            "sha256": "low-doc",
-            "producer": "doc-lineage",
-            "as_of": "2025-01-23",
-            "document_id": "document:aaaafee155",
-            "facts": [
+    manager_dir = tmp_path / "EQT"
+    manager_dir.mkdir()
+    out_dir = tmp_path / "run"
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json", [("BPEA Private Equity Fund IX", ["bpea-ix"])]
+    )
+    as_of = "2025-01-23"
+    producer = "stranske/Doc-Lineage"
+    old_payload = json.loads((NJ_PDF.parents[1] / "facts.json").read_text(encoding="utf-8"))
+    new_payload = json.loads((RI_PDF.parents[1] / "facts.json").read_text(encoding="utf-8"))
+    replacement = new_payload["facts"][0]
+    if linked:
+        replacement["supersedes_variable_id"] = old_payload["facts"][0]["variable_id"]
+    else:
+        replacement.pop("supersedes_variable_id", None)
+    assert replacement["document_id"] < old_payload["facts"][0]["document_id"]
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        records = []
+        for sha, pdf, payload in ((NJ_SHA, NJ_PDF, old_payload), (RI_SHA, RI_PDF, new_payload)):
+            run_dir = output_path / "documents" / sha / "dl"
+            (run_dir / "source").mkdir(parents=True)
+            shutil.copy(pdf, run_dir / "source")
+            payload["producer"] = producer
+            for fact in payload["facts"]:
+                fact["as_of"] = as_of
+            (run_dir / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
+            records.append(
                 {
-                    "variable_id": "var:fee-155",
-                    "value": 0.0155,
-                    "supersedes_variable_id": old_var,
+                    "sha256": sha,
+                    "entity_ref": f"fund:{FUND_SLUG}",
+                    "paths": [str(manager_path / pdf.name)],
+                    "as_of": as_of,
+                    "status": "ok",
                 }
-            ],
-        },
-    ]
+            )
+        (output_path / "documents.json").write_text(json.dumps(records), encoding="utf-8")
+        return {"documents": len(records), "no_text_layer": 0}
 
-    hidden = _statements_not_shown(statements)
-    assert [(item["sha256"], item["shown_instead"]) for item in hidden] == [("high-doc", "low-doc")]
+    run_stage = run_module._run_stage
 
-    unlinked = [
-        {
-            **statement,
-            "facts": [
-                {key: value for key, value in fact.items() if key != "supersedes_variable_id"}
-                for fact in statement["facts"]
-            ],
-        }
-        for statement in statements
+    def render_stub(command: list[str]) -> tuple[int, str, str]:
+        if command[2] == "deliverable_render.cli.render_html":
+            Path(command[command.index("--out") + 1]).write_text("<html></html>", encoding="utf-8")
+            return 0, "", ""
+        return run_stage(command)
+
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+    monkeypatch.setattr(run_module, "_run_stage", render_stub)
+
+    assert main([str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]) == 0
+
+    fund_dir = out_dir / "funds" / FUND_SLUG
+    summary = json.loads((fund_dir / "summary.json").read_text(encoding="utf-8"))
+    records = (fund_dir / "mosaic" / "mosaic-records.jsonl").read_text(encoding="utf-8")
+    facts = [
+        record
+        for record in map(json.loads, records.splitlines())
+        if record["record_type"] == "fact"
     ]
-    hidden_unlinked = _statements_not_shown(unlinked)
-    assert [(item["sha256"], item["shown_instead"]) for item in hidden_unlinked] == [
-        ("low-doc", "high-doc")
+    winner, loser = (RI_SHA, NJ_SHA) if linked else (NJ_SHA, RI_SHA)
+    assert {(fact["document_id"], fact["status"]) for fact in facts} == {
+        (f"document:{winner}", "asserted"),
+        (f"document:{loser}", "superseded"),
+    }
+    assert summary["statements_not_shown"] == [
+        {"sha256": loser, "producer": producer, "as_of": as_of, "shown_instead": winner}
     ]
