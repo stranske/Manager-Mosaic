@@ -508,6 +508,105 @@ def test_stale_entity_ref_invalidates_cache(
     assert scheduled
 
 
+def test_stale_cached_as_of_mtime_reruns_for_printed_document_date(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager_dir = tmp_path / "2098"
+    manager_dir.mkdir()
+    pdf_path = manager_dir / "report-2099-12-31.pdf"
+    pdf_path.write_bytes(_text_pdf("Investor memo. As of 2021-03-15."))
+    out_dir = tmp_path / "out"
+    doc_sha = sha256_file(pdf_path)
+    doc_dir = out_dir / "documents" / doc_sha
+    doc_dir.mkdir(parents=True)
+    _stub_worker_result(
+        doc_dir,
+        sha256=doc_sha,
+        entity_ref="fund:manager",
+        as_of="2025-06-01",
+        as_of_basis="file_mtime",
+    )
+
+    scheduled: list[bool] = []
+
+    def fake_run_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del timeout_seconds
+        scheduled.append(True)
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        assert as_of == "2021-03-15"
+        assert as_of_basis == "document_text"
+        _stub_worker_result(
+            doc_dir,
+            sha256=doc_sha,
+            entity_ref="fund:manager",
+            as_of=as_of,
+            as_of_basis=as_of_basis,
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    extract_folder(manager_dir, out_dir)
+    assert scheduled
+    records = json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    assert records[0]["as_of"] == "2021-03-15"
+    assert records[0]["as_of_basis"] == "document_text"
+    result = json.loads((doc_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["as_of_basis"] == "document_text"
+
+
+def test_stale_as_of_basis_invalidates_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager_dir = tmp_path / "2098"
+    manager_dir.mkdir()
+    pdf_path = manager_dir / "report-2099-12-31.pdf"
+    pdf_path.write_bytes(_text_pdf("Investor memo. As of 2021-03-15."))
+    out_dir = tmp_path / "out"
+    doc_sha = sha256_file(pdf_path)
+    doc_dir = out_dir / "documents" / doc_sha
+    doc_dir.mkdir(parents=True)
+    _stub_worker_result(
+        doc_dir,
+        sha256=doc_sha,
+        entity_ref="fund:manager",
+        as_of="2021-03-15",
+        as_of_basis="file_mtime",
+    )
+
+    scheduled: list[bool] = []
+
+    def fake_run_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del timeout_seconds
+        scheduled.append(True)
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        _stub_worker_result(
+            doc_dir,
+            sha256=doc_sha,
+            entity_ref="fund:manager",
+            as_of=as_of,
+            as_of_basis=as_of_basis,
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    extract_folder(manager_dir, out_dir)
+    assert scheduled
+    result = json.loads((doc_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["as_of_basis"] == "document_text"
+
+
 def test_hidden_parent_directories_are_skipped(tmp_path: Path) -> None:
     root = tmp_path / "mgr"
     hidden = root / ".archive"

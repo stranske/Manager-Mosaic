@@ -69,8 +69,14 @@ def _cached_result_matches(
     *,
     entity_ref: str,
     as_of: str,
+    as_of_basis: str | None,
 ) -> bool:
-    return cached.get("entity_ref") == entity_ref and cached.get("as_of") == as_of
+    cached_basis = cached.get("as_of_basis")
+    if as_of_basis is None:
+        basis_matches = cached_basis in (None, "")
+    else:
+        basis_matches = cached_basis == as_of_basis
+    return cached.get("entity_ref") == entity_ref and cached.get("as_of") == as_of and basis_matches
 
 
 def _fee_facts_in_document(doc_dir: Path) -> int:
@@ -426,6 +432,7 @@ def extract_folder(
             existing,
             entity_ref=entity_ref,
             as_of=as_of,
+            as_of_basis=as_of_basis,
         ):
             records.append(
                 {
