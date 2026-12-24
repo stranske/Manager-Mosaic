@@ -529,6 +529,48 @@ def test_latest_statements_explicit_replacement_beats_document_id_tiebreak(
     assert winner["values"] == [0.0155]
 
 
+def test_latest_statements_without_replacement_filter_uses_document_id_tiebreak(
+    tmp_path: Path,
+) -> None:
+    """Falsifiability guard: skipping replacement exclusion picks the higher ``document_id``."""
+    old_var = _make_var_id("explicit-replace-old-no-filter")
+    run_high, sha_high, _ = _build_run_folder(
+        tmp_path,
+        name="doc_high_no_filter",
+        producer="stranske/Doc-Lineage",
+        source_filename="high.pdf",
+        source_bytes=b"high-sort-doc-id",
+        fact_specs=[{"value": 0.017, "as_of": "2025-01-23", "variable_id": old_var}],
+    )
+    run_low, sha_low, _ = _build_run_folder(
+        tmp_path,
+        name="doc_low_no_filter",
+        producer="stranske/Doc-Lineage",
+        source_filename="low.pdf",
+        source_bytes=b"low-sort-doc-id",
+        fact_specs=[
+            {
+                "value": 0.0155,
+                "as_of": "2025-01-23",
+                "supersedes_variable_id": old_var,
+            }
+        ],
+    )
+    doc_high = f"document:{sha_high}"
+    doc_low = f"document:{sha_low}"
+    assert doc_high > doc_low
+
+    combined = load_fact_file(run_high) + load_fact_file(run_low)
+    with patch(
+        "manager_mosaic.importer._candidates_after_explicit_replacement",
+        side_effect=lambda candidates: list(candidates),
+    ):
+        grouped = latest_statements(combined)
+    winner = grouped[(FUND_REF, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
+    assert winner["document_id"] == doc_high
+    assert winner["document_id"] != doc_low
+
+
 def test_bpea_fixtures_latest_statements_honors_explicit_link(tmp_path: Path) -> None:
     """Real-document BPEA pair: linked 1.55% beats higher document_id 1.7% at the same as_of."""
     run_17, run_155, _, _, fee_155, doc_id_17, doc_id_155 = _bpea_explicit_replacement_runs(
