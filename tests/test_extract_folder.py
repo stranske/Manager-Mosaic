@@ -209,9 +209,11 @@ def test_extract_printed_as_of_reads_labeled_dates(text: str, expected: str | No
 
 
 def test_printed_document_date_beats_mtime_and_folder(
+    producers_installed: None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    del producers_installed
     import os
 
     manager_dir = tmp_path / "2098"
