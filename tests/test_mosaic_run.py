@@ -445,15 +445,97 @@ def test_older_statement_of_a_producer_is_listed_as_not_shown(
     ]
 
 
-def test_same_as_of_is_ordered_by_document_id_like_the_importer() -> None:
-    from manager_mosaic.run import _statements_not_shown
+def test_same_as_of_disagreement_is_shown_not_hidden_like_the_importer() -> None:
+    from manager_mosaic.run import _same_date_conflicts, _statements_not_shown
 
     statements = [
         {"sha256": "x", "producer": "p", "as_of": "2025-01-01", "document_id": "doc-b"},
         {"sha256": "y", "producer": "p", "as_of": "2025-01-01", "document_id": "doc-a"},
         {"sha256": "z", "producer": "q", "as_of": "2024-01-01", "document_id": "doc-c"},
     ]
+    values = {"x": [0.02], "y": [0.015], "z": [0.01]}
+    for statement in statements:
+        statement["values"] = values[statement["sha256"]]
 
+    assert _statements_not_shown(statements) == []
+    assert _same_date_conflicts(statements) == [
+        {"producer": "p", "as_of": "2025-01-01", "documents": ["x", "y"]}
+    ]
+
+    # Same-date statements that agree are one statement; the other copy is not shown.
+    values["y"][:] = [0.02 + 1e-13]
     hidden = _statements_not_shown(statements)
-
     assert [(item["sha256"], item["shown_instead"]) for item in hidden] == [("y", "x")]
+    assert _same_date_conflicts(statements) == []
+
+
+def test_same_date_disagreement_is_listed_in_summary_and_stderr(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import manager_mosaic.run as run_module
+
+    manager_dir = tmp_path / "Acme"
+    manager_dir.mkdir()
+    out_dir = tmp_path / "run"
+    docs = [
+        ("a" * 64, "2025-01-01", "doc-old", 0.02),
+        ("b" * 64, "2025-03-31", "doc-b", 0.0175),
+        ("c" * 64, "2025-03-31", "doc-c", 0.015),
+    ]
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        records = []
+        for sha, as_of, document_id, value in docs:
+            run_dir = output_path / "documents" / sha / "dl"
+            run_dir.mkdir(parents=True)
+            fact = {
+                "ontology_key": "fees.management_fee_rate",
+                "as_of": as_of,
+                "document_id": document_id,
+                "value": value,
+            }
+            payload = {"producer": "doc-lineage", "facts": [fact]}
+            (run_dir / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
+            records.append(
+                {
+                    "sha256": sha,
+                    "entity_ref": "fund:acme",
+                    "paths": [f"{sha}.pdf"],
+                    "as_of": as_of,
+                    "status": "ok",
+                }
+            )
+        (output_path / "documents.json").write_text(json.dumps(records), encoding="utf-8")
+        return {"documents": len(records), "no_text_layer": 0}
+
+    def fake_run_stage(command: list[str]) -> tuple[int, str, str]:
+        if "manager_mosaic.importer" in command:
+            return 0, json.dumps({"groups": 1, "discrepancies": 1}) + "\n", ""
+        Path(command[command.index("--out") + 1]).write_text("<html></html>", encoding="utf-8")
+        return 0, "", ""
+
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+    monkeypatch.setattr(run_module, "_run_stage", fake_run_stage)
+
+    exit_code = main([str(manager_dir), "--output", str(out_dir)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert (
+        "Acme: doc-lineage gave 2 conflicting fee statements dated 2025-03-31; "
+        "all are shown as a discrepancy" in captured.err
+    )
+    summary = json.loads((out_dir / "funds" / "acme" / "summary.json").read_text())
+    assert summary["same_date_conflicts"] == [
+        {"producer": "doc-lineage", "as_of": "2025-03-31", "documents": ["b" * 64, "c" * 64]}
+    ]
+    assert summary["statements_not_shown"] == [
+        {
+            "sha256": "a" * 64,
+            "producer": "doc-lineage",
+            "as_of": "2025-01-01",
+            "shown_instead": "c" * 64,
+        }
+    ]
