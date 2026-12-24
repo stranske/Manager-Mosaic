@@ -460,20 +460,34 @@ def test_explicit_replacement_beats_document_id_tiebreak(tmp_path: Path, run_ord
     run_unlinked, run_unlinked_155, run_unlinked_im, _, _, _, _ = _bpea_explicit_replacement_runs(
         tmp_path / f"control_{run_order}", link_replacement=False
     )
+    unlinked_runs = (
+        [run_unlinked_155, run_unlinked, run_unlinked_im]
+        if run_order == "new_first"
+        else [run_unlinked, run_unlinked_155, run_unlinked_im]
+    )
     out_unlinked = tmp_path / "out_unlinked"
-    import_runs([run_unlinked, run_unlinked_155, run_unlinked_im], out_unlinked)
+    assert import_runs(unlinked_runs, out_unlinked) == {"groups": 1, "facts": 3, "discrepancies": 0}
     unlinked_records = _load_jsonl(out_unlinked / "mosaic-records.jsonl")
     unlinked_facts = [rec for rec in unlinked_records if rec["record_type"] == "fact"]
-    linked_winner = next(
+    unlinked_winner = next(
         rec
         for rec in unlinked_facts
         if rec["producer"] == "stranske/Doc-Lineage" and rec["document_id"] == doc_id_17
     )
-    linked_loser = next(
+    unlinked_loser = next(
         rec for rec in unlinked_facts if rec["source_variable_id"] == fee_155["variable_id"]
     )
-    assert linked_winner["status"] == "asserted"
-    assert linked_loser["status"] == "superseded"
+    assert unlinked_winner["status"] == "asserted"
+    assert unlinked_loser["status"] == "superseded"
+    assert all(rec["record_type"] != "discrepancy" for rec in unlinked_records)
+
+    unlinked_store = json.loads((out_unlinked / "render-store.json").read_text(encoding="utf-8"))
+    unlinked_mentions = unlinked_store["entries"][0]["mentions"]
+    assert len(unlinked_mentions) == 2
+    assert {(mention["producer"], mention["value"]) for mention in unlinked_mentions} == {
+        ("stranske/Doc-Lineage", fee_17["value"]),
+        ("stranske/Inv-Man-Intake", fee_17["value"]),
+    }
 
 
 @pytest.mark.parametrize("internal_link", [False, True], ids=["external-only", "with-internal"])
