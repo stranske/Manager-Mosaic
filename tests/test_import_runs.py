@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from manager_mosaic.importer import (
     TERMS,
     FactFileError,
+    _candidates_after_explicit_replacement,
     import_runs,
     latest_statements,
     load_fact_file,
@@ -470,6 +471,24 @@ def test_explicit_replacement_beats_document_id_tiebreak(tmp_path: Path, run_ord
     )
     assert linked_winner["status"] == "asserted"
     assert linked_loser["status"] == "superseded"
+
+
+def test_candidates_after_explicit_replacement_drops_superseded_statement() -> None:
+    old_var = _make_var_id("replacement-target")
+    high_doc = "document:zzz-high-id"
+    low_doc = "document:aaa-low-id"
+    superseded_statement = {
+        "document_id": high_doc,
+        "facts": [{"variable_id": old_var}],
+    }
+    replacement_statement = {
+        "document_id": low_doc,
+        "facts": [{"variable_id": _make_var_id("replacement"), "supersedes_variable_id": old_var}],
+    }
+    remaining = _candidates_after_explicit_replacement(
+        [superseded_statement, replacement_statement]
+    )
+    assert remaining == [replacement_statement]
 
 
 def test_latest_statements_explicit_replacement_beats_document_id_tiebreak(
