@@ -329,6 +329,12 @@ def test_detect_numeric_discrepancies_does_not_compare_differing_units() -> None
     usd_discrepancies = detect_numeric_discrepancies(same_usd)
     assert len(usd_discrepancies) == 1
     assert usd_discrepancies[0].unit == "USD"
+    assert json.loads(usd_discrepancies[0].discrepancy_id) == [
+        "aum.notional",
+        "fund-alpha",
+        ["quarter", 2025, 1],
+        "USD",
+    ]
 
     ratio_base = {
         "fact_key": "performance.fee_rate",
@@ -343,6 +349,7 @@ def test_detect_numeric_discrepancies_does_not_compare_differing_units() -> None
     ratio_discrepancies = detect_numeric_discrepancies(same_ratio)
     assert len(ratio_discrepancies) == 1
     assert ratio_discrepancies[0].unit == "ratio_per_year"
+    assert json.loads(ratio_discrepancies[0].discrepancy_id)[-1] == "ratio_per_year"
 
 
 def test_fact_record_rejects_blank_unit() -> None:
