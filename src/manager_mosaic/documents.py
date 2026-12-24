@@ -154,10 +154,10 @@ def extract_printed_as_of(text: str) -> str | None:
         year_raw = match.group("year") or match.group("year2")
         if month_name is None or day_raw is None or year_raw is None:
             continue
-        month = _month_from_name(month_name)
-        if month is None:
+        month_num = _month_from_name(month_name)
+        if month_num is None:
             continue
-        valid = _valid_calendar_date(int(year_raw), month, int(day_raw))
+        valid = _valid_calendar_date(int(year_raw), month_num, int(day_raw))
         if valid is not None:
             return valid
     return None
