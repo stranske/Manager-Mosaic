@@ -322,6 +322,15 @@ def test_detect_numeric_discrepancies_does_not_compare_differing_units() -> None
     ]
     assert detect_numeric_discrepancies(with_unit_vs_none) == []
 
+    unitless_discrepancies = detect_numeric_discrepancies(_irr_pair())
+    assert len(unitless_discrepancies) == 1
+    assert unitless_discrepancies[0].unit is None
+    assert json.loads(unitless_discrepancies[0].discrepancy_id) == [
+        "performance.irr",
+        "fund-alpha",
+        ["quarter", 2024, 4],
+    ]
+
     same_usd = [
         FactRecord(**base, value=100.0, evidence_id="ev-a", unit="USD"),
         FactRecord(**base, value=200.0, evidence_id="ev-b", unit="USD"),
