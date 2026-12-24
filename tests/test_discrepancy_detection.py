@@ -302,3 +302,49 @@ def test_discrepancy_id_preserves_raw_labels_with_json_special_characters() -> N
             r"fund:\alpha",
             ["raw", record.period],
         ]
+
+
+def test_detect_numeric_discrepancies_does_not_compare_differing_units() -> None:
+    base = {
+        "fact_key": "aum.notional",
+        "entity_ref": "fund-alpha",
+        "period": "2025Q1",
+    }
+    usd_vs_eur = [
+        FactRecord(**base, value=1_000_000.0, evidence_id="ev-usd", unit="USD"),
+        FactRecord(**base, value=900_000.0, evidence_id="ev-eur", unit="EUR"),
+    ]
+    assert detect_numeric_discrepancies(usd_vs_eur) == []
+
+    with_unit_vs_none = [
+        FactRecord(**base, value=100.0, evidence_id="ev-with", unit="USD"),
+        FactRecord(**base, value=200.0, evidence_id="ev-without"),
+    ]
+    assert detect_numeric_discrepancies(with_unit_vs_none) == []
+
+    same_usd = [
+        FactRecord(**base, value=100.0, evidence_id="ev-a", unit="USD"),
+        FactRecord(**base, value=200.0, evidence_id="ev-b", unit="USD"),
+    ]
+    usd_discrepancies = detect_numeric_discrepancies(same_usd)
+    assert len(usd_discrepancies) == 1
+    assert usd_discrepancies[0].unit == "USD"
+
+    ratio_base = {
+        "fact_key": "performance.fee_rate",
+        "entity_ref": "fund-alpha",
+        "period": "2025Q1",
+        "unit": "ratio_per_year",
+    }
+    same_ratio = [
+        FactRecord(**ratio_base, value=0.0175, evidence_id="ev-rate-a"),
+        FactRecord(**ratio_base, value=0.02, evidence_id="ev-rate-b"),
+    ]
+    ratio_discrepancies = detect_numeric_discrepancies(same_ratio)
+    assert len(ratio_discrepancies) == 1
+    assert ratio_discrepancies[0].unit == "ratio_per_year"
+
+
+def test_fact_record_rejects_blank_unit() -> None:
+    with pytest.raises(ValueError, match=r"unit must be a non-empty string"):
+        FactRecord("metric", "entity", "2025Q1", 1.0, "ev", unit="  ")
