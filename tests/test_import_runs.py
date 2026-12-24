@@ -472,6 +472,44 @@ def test_explicit_replacement_beats_document_id_tiebreak(tmp_path: Path, run_ord
     assert linked_loser["status"] == "superseded"
 
 
+def test_latest_statements_explicit_replacement_beats_document_id_tiebreak(
+    tmp_path: Path,
+) -> None:
+    """``latest_statements`` honors ``supersedes_variable_id`` before document_id tie-breaks."""
+    old_var = _make_var_id("explicit-replace-old")
+    run_high, sha_high, _ = _build_run_folder(
+        tmp_path,
+        name="doc_high",
+        producer="stranske/Doc-Lineage",
+        source_filename="high.pdf",
+        source_bytes=b"high-sort-doc-id",
+        fact_specs=[{"value": 0.017, "as_of": "2025-01-23", "variable_id": old_var}],
+    )
+    run_low, sha_low, _ = _build_run_folder(
+        tmp_path,
+        name="doc_low",
+        producer="stranske/Doc-Lineage",
+        source_filename="low.pdf",
+        source_bytes=b"low-sort-doc-id",
+        fact_specs=[
+            {
+                "value": 0.0155,
+                "as_of": "2025-01-23",
+                "supersedes_variable_id": old_var,
+            }
+        ],
+    )
+    doc_high = f"document:{sha_high}"
+    doc_low = f"document:{sha_low}"
+    assert doc_high > doc_low
+
+    combined = load_fact_file(run_high) + load_fact_file(run_low)
+    grouped = latest_statements(combined)
+    winner = grouped[(FUND_REF, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
+    assert winner["document_id"] == doc_low
+    assert winner["values"] == [0.0155]
+
+
 @pytest.mark.parametrize(
     "shared_document", [False, True], ids=["separate-documents", "shared-document"]
 )
