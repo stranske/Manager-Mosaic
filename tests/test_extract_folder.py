@@ -11,7 +11,14 @@ from pathlib import Path
 import pytest
 
 from manager_mosaic import extract_folder as extract_folder_module
-from manager_mosaic.documents import WORKER_VERSION, find_pdfs, resolve_as_of
+from manager_mosaic.documents import (
+    WORKER_VERSION,
+    extract_printed_as_of,
+    find_pdfs,
+    resolve_as_of,
+    resolve_as_of_for_document,
+    sha256_file,
+)
 from manager_mosaic.extract_folder import extract_folder, main
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +29,32 @@ NJ_PDF = UPSTREAM / "inv-man-intake-real-documents" / "source" / "nj-doi-2025-01
 RI_SHA = "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
 NJ_SHA = "7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
 ENTITY_REF = "fund:bpea_private_equity_fund_ix"
+
+
+def _text_pdf(text: str) -> bytes:
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("latin-1")
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R"
+        b"/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>",
+        b"<</Length " + str(len(stream)).encode() + b">>stream\n" + stream + b"\nendstream",
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    body = b"%PDF-1.4\n"
+    offsets = []
+    for number, obj in enumerate(objects, start=1):
+        offsets.append(len(body))
+        body += f"{number} 0 obj".encode() + obj + b"endobj\n"
+    xref_at = len(body)
+    body += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        body += f"{offset:010d} 00000 n \n".encode()
+    body += (
+        f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{xref_at}\n%%EOF\n".encode()
+    )
+    return body
+
 
 EMPTY_PDF = b"""%PDF-1.4
 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
@@ -160,6 +193,77 @@ def test_second_run_does_not_rerun_documents(
     extract_folder(manager_dir, out_dir)
     second_mtime = result_path.stat().st_mtime_ns
     assert first_mtime == second_mtime
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Quarterly letter. As of 2021-03-15.", "2021-03-15"),
+        ("Report Date: March 15, 2021", "2021-03-15"),
+        ("As of 15 March 2021 summary", "2021-03-15"),
+        ("No labeled calendar date 2021-03-15 here", None),
+    ],
+)
+def test_extract_printed_as_of_reads_labeled_dates(text: str, expected: str | None) -> None:
+    assert extract_printed_as_of(text) == expected
+
+
+def test_printed_document_date_beats_mtime_and_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    manager_dir = tmp_path / "2098"
+    manager_dir.mkdir()
+    pdf_path = manager_dir / "report-2099-12-31.pdf"
+    pdf_path.write_bytes(_text_pdf("Investor memo. As of 2021-03-15."))
+    newer_mtime = datetime(2025, 6, 1, 12, 0, tzinfo=UTC).timestamp()
+    os.utime(pdf_path, (newer_mtime, newer_mtime))
+
+    rel = pdf_path.relative_to(manager_dir)
+    assert resolve_as_of(pdf_path, rel) == ("2099-12-31", "filename")
+    assert resolve_as_of_for_document(pdf_path, rel) == ("2021-03-15", "document_text")
+
+    out_dir = tmp_path / "out"
+    printed_sha = sha256_file(pdf_path)
+
+    def stub_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        doc_dir = Path(command[command.index("--out") + 1])
+        pdf_arg = Path(command[command.index("--pdf") + 1])
+        _stub_worker_result(
+            doc_dir,
+            sha256=sha256_file(pdf_arg),
+            entity_ref="fund:manager",
+            as_of=as_of,
+            as_of_basis=as_of_basis,
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", stub_worker)
+    counts = extract_folder(manager_dir, out_dir)
+    assert counts["documents"] == 1
+    records = json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    assert records[0]["sha256"] == printed_sha
+    assert records[0]["as_of"] == "2021-03-15"
+    assert records[0]["as_of_basis"] == "document_text"
+
+    undated = manager_dir / "plain.pdf"
+    undated.write_bytes(_text_pdf("Fee schedule without any report date."))
+    fixed = datetime(2019, 3, 4, 12, 0, tzinfo=UTC).timestamp()
+    os.utime(undated, (fixed, fixed))
+    out_two = tmp_path / "out-two"
+    counts = extract_folder(manager_dir, out_two)
+    undated_records = [
+        item
+        for item in json.loads((out_two / "documents.json").read_text(encoding="utf-8"))
+        if "plain.pdf" in item["paths"][0]
+    ]
+    assert undated_records[0]["as_of"] == "2019-03-04"
+    assert undated_records[0]["as_of_basis"] == "file_mtime"
 
 
 def test_as_of_order_filename_then_year_folder_then_mtime(

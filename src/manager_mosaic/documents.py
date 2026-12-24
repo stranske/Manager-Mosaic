@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,29 @@ WORKER_VERSION = "3"
 
 _FILENAME_DATE = re.compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})|(?P<compact>\d{8})")
 _YEAR_FOLDER = re.compile(r"^(?P<year>\d{4})$")
+_COVER_PAGE_LIMIT = 2
+_AS_OF_LABEL = r"(?i)\b(?:as\s+of|report\s+date|date\s+of\s+report)\s*[:\-]?\s*"
+_MONTH_NAME = (
+    r"January|February|March|April|May|June|July|August|September|October|November|December"
+    r"|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+)
+_PRINTED_AS_OF_ISO = re.compile(_AS_OF_LABEL + r"(?P<iso>\d{4}-\d{2}-\d{2})\b")
+_PRINTED_AS_OF_NAMED = re.compile(
+    _AS_OF_LABEL
+    + r"(?:"
+    + r"(?P<month>"
+    + _MONTH_NAME
+    + r")\s+(?P<day>\d{1,2}),?\s+(?P<year>\d{4})"
+    + r"|(?P<day2>\d{1,2})\s+(?P<month2>"
+    + _MONTH_NAME
+    + r")\s+(?P<year2>\d{4})"
+    + r")"
+)
+_MONTH_LOOKUP: dict[str, int] = {}
+for _month_index in range(1, 13):
+    for _fmt in ("%B", "%b"):
+        _MONTH_LOOKUP[datetime(2000, _month_index, 1).strftime(_fmt).casefold()] = _month_index
 
 
 def find_pdfs(root: Path) -> list[Path]:
@@ -108,6 +132,97 @@ def _valid_calendar_date(year: int, month: int, day: int) -> str | None:
     except ValueError:
         return None
     return parsed.date().isoformat()
+
+
+def _month_from_name(name: str) -> int | None:
+    return _MONTH_LOOKUP.get(name.casefold())
+
+
+def extract_printed_as_of(text: str) -> str | None:
+    """Return an ISO calendar date from labeled as-of/report text, if unambiguous."""
+    if not text.strip():
+        return None
+    for match in _PRINTED_AS_OF_ISO.finditer(text):
+        iso = match.group("iso")
+        year, month, day = (int(part) for part in iso.split("-"))
+        valid = _valid_calendar_date(year, month, day)
+        if valid is not None:
+            return valid
+    for match in _PRINTED_AS_OF_NAMED.finditer(text):
+        month_name = match.group("month") or match.group("month2")
+        day_raw = match.group("day") or match.group("day2")
+        year_raw = match.group("year") or match.group("year2")
+        if month_name is None or day_raw is None or year_raw is None:
+            continue
+        month = _month_from_name(month_name)
+        if month is None:
+            continue
+        valid = _valid_calendar_date(int(year_raw), month, int(day_raw))
+        if valid is not None:
+            return valid
+    return None
+
+
+def cover_text_from_ingest_dir(ingest_dir: Path) -> str:
+    """Join recovered text from the first pages produced by doc_lineage ingest."""
+    segments_path = ingest_dir / "segments.json"
+    if not segments_path.is_file():
+        return ""
+    try:
+        payload = json.loads(segments_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return ""
+    segments = payload.get("segments")
+    if not isinstance(segments, list):
+        return ""
+    parts: list[str] = []
+    for segment in sorted(
+        segments,
+        key=lambda item: (
+            item.get("page", 0) if isinstance(item, dict) else 0,
+            item.get("order", 0) if isinstance(item, dict) else 0,
+        ),
+    ):
+        if not isinstance(segment, dict):
+            continue
+        page = segment.get("page")
+        if isinstance(page, int) and page > _COVER_PAGE_LIMIT:
+            continue
+        text = segment.get("text")
+        if isinstance(text, str) and text.strip():
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def recover_cover_text(pdf_path: Path) -> str | None:
+    """Recover first-page text from a PDF, or ``None`` when ingest fails."""
+    try:
+        from doc_lineage.ingest import ingest_document
+    except ImportError:
+        return None
+    with tempfile.TemporaryDirectory(prefix="mosaic-cover-text-") as tmp:
+        ingest_dir = Path(tmp)
+        try:
+            ingest_document(
+                pdf_path,
+                output_dir=ingest_dir,
+                allow_docling=False,
+                ocr_enabled=False,
+            )
+        except ValueError:
+            return None
+        text = cover_text_from_ingest_dir(ingest_dir)
+        return text if text.strip() else None
+
+
+def resolve_as_of_for_document(path: Path, relative_path: Path) -> tuple[str, str]:
+    """Prefer a printed document date, else filename, year folder, then mtime."""
+    cover_text = recover_cover_text(path)
+    if cover_text is not None:
+        printed = extract_printed_as_of(cover_text)
+        if printed is not None:
+            return printed, "document_text"
+    return resolve_as_of(path, relative_path)
 
 
 def resolve_as_of(path: Path, relative_path: Path) -> tuple[str, str]:

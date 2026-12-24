@@ -18,7 +18,7 @@ from manager_mosaic.documents import (
     find_pdfs,
     group_by_content,
     load_fund_map,
-    resolve_as_of,
+    resolve_as_of_for_document,
     resolve_fund,
     sha256_file,
 )
@@ -417,7 +417,7 @@ def extract_folder(
             fund_map,
             default_entity_ref=default_entity_ref,
         )
-        as_of, as_of_basis = resolve_as_of(first_path, relative)
+        as_of, as_of_basis = resolve_as_of_for_document(first_path, relative)
         doc_dir = documents_root / sha256
         doc_dir.mkdir(parents=True, exist_ok=True)
         result_path = doc_dir / _RESULT_NAME
@@ -518,13 +518,22 @@ def extract_folder(
             _write_result_json(doc_dir / _RESULT_NAME, payload)
 
         result = _read_result(doc_dir / _RESULT_NAME)
+        record_as_of = as_of
+        record_basis = as_of_basis
+        if result is not None:
+            cached_as_of = result.get("as_of")
+            if isinstance(cached_as_of, str) and cached_as_of:
+                record_as_of = cached_as_of
+            cached_basis = result.get("as_of_basis")
+            if isinstance(cached_basis, str) and cached_basis:
+                record_basis = cached_basis
         return {
             "sha256": sha256,
             "paths": [str(p.relative_to(manager_path)) for p in sorted(paths)],
             "entity_ref": entity_ref,
             "fund_basis": fund_basis,
-            "as_of": as_of,
-            "as_of_basis": as_of_basis,
+            "as_of": record_as_of,
+            "as_of_basis": record_basis,
             "status": _document_status(result, run_status=run_status),
         }
 

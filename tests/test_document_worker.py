@@ -82,6 +82,63 @@ def _write_dl_facts(stage: Path, entity_ref: str) -> None:
     (stage / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
+def test_printed_document_date_overrides_cli_as_of(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.test_extract_folder import _text_pdf
+
+    pdf_path = tmp_path / "report-2099-12-31.pdf"
+    pdf_path.write_bytes(_text_pdf("Quarterly update. As of 2021-03-15."))
+    out_dir = tmp_path / "doc"
+
+    def ok_dl(pdf: Path, stage: Path, *, entity_ref: str, as_of: str) -> None:
+        del pdf, entity_ref, as_of
+        _write_dl_facts(stage, ENTITY_REF)
+
+    def empty_imi(argv: list[str]) -> int:
+        out = Path(argv[argv.index("--out") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "facts.json").write_text(json.dumps({"facts": []}), encoding="utf-8")
+        return 0
+
+    _install_producer_stubs(monkeypatch, emit_reference_run=ok_dl, imi_main=empty_imi)
+    ingest_mod = sys.modules["doc_lineage.ingest"]
+
+    def ingest_with_cover_text(
+        pdf_path: Path,
+        *,
+        output_dir: Path,
+        allow_docling: bool,
+        ocr_enabled: bool,
+    ) -> None:
+        del pdf_path, allow_docling, ocr_enabled
+        output_dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "segments": [
+                {
+                    "page": 1,
+                    "order": 1,
+                    "text": "Quarterly update. As of 2021-03-15.",
+                }
+            ]
+        }
+        (output_dir / "segments.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    ingest_mod.ingest_document = ingest_with_cover_text
+    result = run_document(
+        pdf_path,
+        out_dir,
+        entity_ref=ENTITY_REF,
+        fund_name="Fund",
+        manager_name="Mgr",
+        as_of="2099-12-31",
+        as_of_basis="filename",
+    )
+    assert result["as_of"] == "2021-03-15"
+    assert result["as_of_basis"] == "document_text"
+
+
 def test_no_text_layer_skips_producers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
