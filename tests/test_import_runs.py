@@ -438,9 +438,7 @@ def test_explicit_replacement_beats_document_id_tiebreak(tmp_path: Path, run_ord
     assert old_dl_record["status"] == "superseded"
     assert new_record["status"] == "asserted"
     assert im_record["status"] == "asserted"
-    assert old_dl_record["fact_id"] not in discrepancy["fact_ids"]
-    assert new_record["fact_id"] in discrepancy["fact_ids"]
-    assert len(discrepancy["fact_ids"]) == 2
+    assert discrepancy["fact_ids"] == sorted([new_record["fact_id"], im_record["fact_id"]])
 
     dl_statement = next(
         stmt for stmt in discrepancy["statements"] if stmt["producer"] == "stranske/Doc-Lineage"
@@ -451,8 +449,13 @@ def test_explicit_replacement_beats_document_id_tiebreak(tmp_path: Path, run_ord
     render_store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
     mentions = render_store["entries"][0]["mentions"]
     assert len(mentions) == 2
-    mention_values = {mention["value"] for mention in mentions}
-    assert mention_values == {fee_155["value"], fee_17["value"]}
+    assert {
+        (mention["producer"], mention["value"], mention["src"]["evidence_id"])
+        for mention in mentions
+    } == {
+        ("stranske/Doc-Lineage", fee_155["value"], new_record["primary_evidence_id"]),
+        ("stranske/Inv-Man-Intake", fee_17["value"], im_record["primary_evidence_id"]),
+    }
 
     run_unlinked, run_unlinked_155, run_unlinked_im, _, _, _, _ = _bpea_explicit_replacement_runs(
         tmp_path / f"control_{run_order}", link_replacement=False
