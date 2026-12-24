@@ -308,6 +308,22 @@ def test_as_of_order_filename_then_year_folder_then_mtime(
     assert basis_mtime == "file_mtime"
 
 
+def test_resolve_as_of_for_document_falls_back_when_cover_text_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Printed-date path is skipped; filename → year folder → mtime order unchanged."""
+    import manager_mosaic.documents as documents_module
+
+    root = tmp_path / "mgr"
+    root.mkdir()
+    pdf = root / "report-2024-06-15.pdf"
+    pdf.write_bytes(b"%PDF-1.4 minimal")
+    rel = pdf.relative_to(root)
+    monkeypatch.setattr(documents_module, "recover_cover_text", lambda _path: None)
+    assert resolve_as_of_for_document(pdf, rel) == resolve_as_of(pdf, rel)
+
+
 def _stub_worker_result(
     doc_dir: Path,
     *,
