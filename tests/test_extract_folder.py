@@ -571,9 +571,11 @@ def test_stale_entity_ref_invalidates_cache(
 
 
 def test_stale_cached_as_of_mtime_reruns_for_printed_document_date(
+    producers_installed: None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    del producers_installed
     manager_dir = tmp_path / "2098"
     manager_dir.mkdir()
     pdf_path = manager_dir / "report-2099-12-31.pdf"
@@ -623,9 +625,11 @@ def test_stale_cached_as_of_mtime_reruns_for_printed_document_date(
 
 
 def test_stale_as_of_basis_invalidates_cache(
+    producers_installed: None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    del producers_installed
     manager_dir = tmp_path / "2098"
     manager_dir.mkdir()
     pdf_path = manager_dir / "report-2099-12-31.pdf"
