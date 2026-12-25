@@ -415,9 +415,7 @@ def test_failed_pins_write_rolls_back_fixture_dir(
         assert pins_after["pins"][0]["facts_sha256"] == _sha256_bytes(
             new_facts["alpha"].encode("utf-8")
         )
-        assert pins_after["pins"][1]["facts_sha256"] == _sha256_bytes(
-            '{"facts": [2]}\n'.encode("utf-8")
-        )
+        assert pins_after["pins"][1]["facts_sha256"] == _sha256_bytes(b'{"facts": [2]}\n')
         assert pins_path.read_bytes() != pins_before
     else:
         assert captured.out == ""
