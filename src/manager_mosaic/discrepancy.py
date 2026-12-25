@@ -13,7 +13,7 @@ from typing import Literal
 from manager_mosaic.fact_keys import UnregisteredFactKeyError, validate_fact_keys
 from manager_mosaic.model import FactBasis as FactBasis
 from manager_mosaic.model import FactRecord as FactRecord
-from manager_mosaic.periods import period_chronology_key
+from manager_mosaic.periods import _parse_quarter_period
 
 PeriodGroupKey = tuple[Literal["quarter"], int, int] | tuple[Literal["raw"], str]
 
@@ -88,10 +88,10 @@ def _relative_spread_percent(values: Sequence[float]) -> float:
 
 def _period_group_key(period: str) -> PeriodGroupKey:
     """Return a normalized quarter key, preserving exact grouping otherwise."""
-    try:
-        year, quarter, _ = period_chronology_key(period)
-    except ValueError:
+    parsed_quarter = _parse_quarter_period(period)
+    if parsed_quarter is None:
         return ("raw", period)
+    year, quarter = parsed_quarter
     return ("quarter", year, quarter)
 
 

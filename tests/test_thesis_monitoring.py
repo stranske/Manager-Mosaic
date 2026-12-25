@@ -232,11 +232,16 @@ def test_evaluate_claim_rejects_unorderable_period_when_only_matching_fact() -> 
 
 
 @pytest.mark.parametrize("claim", [_irr_min_claim(), _irr_max_claim()])
+@pytest.mark.parametrize(
+    "offending_period",
+    ["FY2025", "as_of:2025-02-30"],
+    ids=["unorderable-fy", "invalid-as-of-date"],
+)
 def test_evaluate_claim_rejects_unorderable_latest_period_with_supported_older_fact(
     claim: ThesisClaim,
+    offending_period: str,
 ) -> None:
     older_supported = FactRecord("performance.irr", "fund-alpha", "2024Q4", 12.0, "ev-supported")
-    offending_period = "as_of:2025-03-31"
     offending_evidence_id = "ev-raw"
     latest_unorderable = FactRecord(
         "performance.irr",
@@ -261,6 +266,96 @@ def test_evaluate_claim_rejects_unorderable_latest_period_with_supported_older_f
         f"unsupported period label {offending_period!r} "
         f"for evidence_id {offending_evidence_id!r}"
     )
+
+
+def test_evaluate_claim_supports_as_of_period_labels() -> None:
+    claim = _irr_min_claim(threshold=10.0)
+
+    # Latest among multiple as_of:YYYY-MM-DD facts wins.
+    multiple_as_of = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2024-02-29", 7.0, "ev-leap"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-02-28", 8.0, "ev-feb"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 12.5, "ev-mar"),
+    ]
+    check_latest = evaluate_claim(claim, multiple_as_of)
+    assert check_latest.verdict == "supported"
+    assert check_latest.evidence_ids == ("ev-mar",)
+
+    # Whitespace-padded as_of:YYYY-MM-DD ties with unpadded equivalent date.
+    tied_as_of = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-01-31", 15.0, "ev-old"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 12.0, "ev-a"),
+        FactRecord("performance.irr", "fund-alpha", "  as_of:2025-03-31  ", 8.5, "ev-b"),
+    ]
+    check_tied = evaluate_claim(claim, tied_as_of)
+    assert check_tied.verdict == "at_risk"
+    assert check_tied.evidence_ids == ("ev-a", "ev-b")
+
+    # Comparing as_of:YYYY-MM-DD alongside quarterly labels (quarter-end dates).
+    quarter_beats_mid_quarter_as_of = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-11-15", 8.0, "ev-nov"),
+        FactRecord("performance.irr", "fund-alpha", "2025-Q4", 11.0, "ev-q4"),
+    ]
+    check_quarter_latest = evaluate_claim(claim, quarter_beats_mid_quarter_as_of)
+    assert check_quarter_latest.verdict == "supported"
+    assert check_quarter_latest.evidence_ids == ("ev-q4",)
+
+    later_as_of_beats_quarter = [
+        FactRecord("performance.irr", "fund-alpha", "2025Q4", 12.0, "ev-q4"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2026-01-15", 9.0, "ev-jan"),
+    ]
+    check_as_of_latest = evaluate_claim(claim, later_as_of_beats_quarter)
+    assert check_as_of_latest.verdict == "contradicted"
+    assert check_as_of_latest.evidence_ids == ("ev-jan",)
+
+    # Same quarter-end calendar date ties across quarterly and as_of:YYYY-MM-DD labels.
+    same_quarter_end = [
+        FactRecord("performance.irr", "fund-alpha", "2025-Q4", 12.0, "ev-q4"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-12-31", 8.0, "ev-as-of"),
+    ]
+    check_quarter_end_tie = evaluate_claim(claim, same_quarter_end)
+    assert check_quarter_end_tie.verdict == "at_risk"
+    assert check_quarter_end_tie.evidence_ids == ("ev-as-of", "ev-q4")
+
+
+@pytest.mark.parametrize(
+    "bad_period",
+    [
+        "as_of:2025-02-30",
+        "as_of:2025-02-29",
+        "as_of:2025-13-01",
+        "as_of:20250331",
+        "as_of:2025-W01-1",
+        "as_of: 2025-03-31",
+        "2025-03-31",
+    ],
+)
+def test_evaluate_claim_rejects_invalid_as_of_period_labels(bad_period: str) -> None:
+    claim = _irr_min_claim()
+    facts = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-01-31", 12.0, "ev-ok"),
+        FactRecord("performance.irr", "fund-alpha", bad_period, 12.0, "ev-bad-date"),
+    ]
+
+    with pytest.raises(ValueError) as exc_info:
+        evaluate_claim(claim, facts)
+
+    assert str(exc_info.value) == (
+        f"unsupported period label {bad_period!r} for evidence_id 'ev-bad-date'"
+    )
+
+
+def test_evaluate_claim_rejects_year_zero_quarter_label() -> None:
+    claim = _irr_min_claim()
+    facts = [
+        FactRecord("performance.irr", "fund-alpha", "0000Q1", 12.0, "ev-year-zero"),
+    ]
+
+    with pytest.raises(
+        ValueError,
+        match=r"unsupported period label '0000Q1' for evidence_id 'ev-year-zero'",
+    ):
+        evaluate_claim(claim, facts)
 
 
 def test_evaluate_claim_reports_blank_period_with_evidence_id() -> None:

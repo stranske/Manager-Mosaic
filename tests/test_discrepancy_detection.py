@@ -361,6 +361,27 @@ def test_detect_numeric_discrepancies_does_not_compare_differing_units() -> None
     assert json.loads(ratio_discrepancies[0].discrepancy_id)[-1] == "ratio_per_year"
 
 
+def test_as_of_periods_preserve_raw_group_key_separate_from_quarters() -> None:
+    as_of_pair = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 10.0, "ev-a"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 15.0, "ev-b"),
+    ]
+    discrepancies = detect_numeric_discrepancies(as_of_pair, threshold_percent=5.0)
+    assert len(discrepancies) == 1
+    assert discrepancies[0].period == "as_of:2025-03-31"
+    assert json.loads(discrepancies[0].discrepancy_id) == [
+        "performance.irr",
+        "fund-alpha",
+        ["raw", "as_of:2025-03-31"],
+    ]
+
+    mixed_quarter_and_as_of = [
+        FactRecord("performance.irr", "fund-alpha", "2025Q1", 10.0, "ev-q1"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 15.0, "ev-as-of"),
+    ]
+    assert detect_numeric_discrepancies(mixed_quarter_and_as_of, threshold_percent=5.0) == []
+
+
 def test_fact_record_rejects_blank_unit() -> None:
     with pytest.raises(ValueError, match=r"unit must be a non-empty string"):
         FactRecord("metric", "entity", "2025Q1", 1.0, "ev", unit="  ")
