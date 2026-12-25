@@ -327,6 +327,44 @@ def test_resolve_as_of_for_document_falls_back_when_cover_text_unavailable(
     assert resolve_as_of_for_document(pdf, rel) == resolve_as_of(pdf, rel)
 
 
+def test_cover_text_from_ingest_dir_limits_to_cover_pages(tmp_path: Path) -> None:
+    from manager_mosaic.documents import cover_text_from_ingest_dir
+
+    ingest_dir = tmp_path / "ingest"
+    ingest_dir.mkdir()
+    payload = {
+        "segments": [
+            {"page": 1, "order": 1, "text": "Quarterly letter. As of 2021-03-15."},
+            {"page": 2, "order": 1, "text": "Table of contents"},
+            {"page": 3, "order": 1, "text": "As of 2099-12-31 bogus"},
+        ]
+    }
+    (ingest_dir / "segments.json").write_text(json.dumps(payload), encoding="utf-8")
+    text = cover_text_from_ingest_dir(ingest_dir)
+    assert "2021-03-15" in text
+    assert "2099-12-31" not in text
+
+
+def test_resolve_as_of_for_document_prefers_printed_cover_date(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import manager_mosaic.documents as documents_module
+    from manager_mosaic.documents import resolve_as_of_for_document
+
+    root = tmp_path / "mgr"
+    root.mkdir()
+    pdf = root / "report-2099-12-31.pdf"
+    pdf.write_bytes(b"%PDF-1.4 minimal")
+    rel = pdf.relative_to(root)
+    monkeypatch.setattr(
+        documents_module,
+        "recover_cover_text",
+        lambda _path: "Quarterly letter. As of 2021-03-15.",
+    )
+    assert resolve_as_of_for_document(pdf, rel) == ("2021-03-15", "document_text")
+
+
 def _stub_worker_result(
     doc_dir: Path,
     *,
