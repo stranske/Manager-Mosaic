@@ -1246,6 +1246,7 @@ def test_scan_exits_nonzero_when_no_pdf_could_be_read(
 
     assert exit_code == 1
     assert "no pdfs could be read" in captured.err.lower()
+    assert "0 of 1 discovered" in captured.err.lower()
     assert (out_dir / "scan-detail.csv").is_file()
     assert (out_dir / "scan-errors.csv").is_file()
     error_rows = _read_csv(out_dir / "scan-errors.csv")
