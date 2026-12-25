@@ -1089,6 +1089,8 @@ def test_additional_refusals_and_edge_cases(
     combined = load_fact_file(run_tie_1) + load_fact_file(run_tie_2)
     grouped = latest_statements(combined)
     latest = grouped[(FUND_REF, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
+    winner = max(_producer_latest_statements(latest), key=lambda stmt: stmt["document_id"])
+    assert winner["document_id"] == max(f"document:{sha_1}", f"document:{sha_2}")
     assert [
         (stmt["document_id"], stmt["values"]) for stmt in _producer_latest_statements(latest)
     ] == sorted([(f"document:{sha_1}", [0.01]), (f"document:{sha_2}", [0.02])])
