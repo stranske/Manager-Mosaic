@@ -254,6 +254,11 @@ def test_printed_document_date_beats_mtime_and_folder(
     assert records[0]["sha256"] == printed_sha
     assert records[0]["as_of"] == "2021-03-15"
     assert records[0]["as_of_basis"] == "document_text"
+    result = json.loads(
+        (out_dir / "documents" / printed_sha / "result.json").read_text(encoding="utf-8")
+    )
+    assert result["as_of"] == "2021-03-15"
+    assert result["as_of_basis"] == "document_text"
 
     undated = manager_dir / "plain.pdf"
     undated.write_bytes(_text_pdf("Fee schedule without any report date."))
