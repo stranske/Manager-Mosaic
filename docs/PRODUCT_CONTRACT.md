@@ -16,6 +16,13 @@ data; it does not require a hosted service or database.
 | CF-5 | An analyst can validate an `evidence-object/v1` payload and see every defect. | `manager_mosaic.validate_evidence_object(payload)` | Schema and excerpt-presence violations are returned in one pass; a non-object payload (JSON `null`, array, number, boolean or string) returns the root type violation (`is not of type 'object'`) instead of raising; a valid payload returns `[]`. |
 | CF-6 | An operator can validate a consumer ingest fixture offline and see whether it conforms. | `python3 scripts/validate_run_contract.py <fixture> --registry config/backplane_participants.json --repo stranske/Manager-Mosaic` | Declared consumer `ingests` are checked against `tests/fixtures/backplane/valid_evidence_object.json` and `invalid_evidence_object_missing_excerpt.json`; a non-conformant fixture exits non-zero. |
 
+### Manager folder commands (outside CF-1 to CF-6)
+
+| Command | Purpose | Runtime prerequisites |
+| --- | --- | --- |
+| `mosaic-run <manager_dir> --output <dir>` | Extract PDFs in a manager folder, import per fund, and write one HTML page per fund with fee facts. | `pip install -e .` plus `pip install -r runner-requirements.txt` (Doc-Lineage via Inv-Man-Intake, and Deliverable-Render). Without those producers, the command exits `2` with an install hint before per-PDF workers run. |
+| `mosaic-run <manager_dir> --scan [--tree]` | Extract and count cross-document management-fee disagreements without import or render. | Same producer install as page generation. `--tree` requires `--scan` and treats each immediate subfolder as one manager. |
+
 ## Primary user journey
 
 1. Parse the local JSON and run `validate_payload(raw_mapping)` to report all structural and applicable semantic defects. `Store.from_dict` checks raw structure before construction and raises one aggregated `ValueError`; use `validate(Store)` for typed semantic checks. Invalid prerequisite fields skip only dependent checks; malformed values are never coerced.

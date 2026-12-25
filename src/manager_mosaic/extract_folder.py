@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -18,15 +19,18 @@ from manager_mosaic.documents import (
     find_pdfs,
     group_by_content,
     load_fund_map,
-    resolve_as_of,
+    resolve_as_of_for_document,
     resolve_fund,
     sha256_file,
 )
+
+logger = logging.getLogger(__name__)
 
 _DOCUMENTS_DIR = "documents"
 _RESULT_NAME = "result.json"
 _EXTRACT_OUTPUT_MARKER = ".mosaic-extract-output"
 _EXTRACT_OUTPUT_MANIFEST = ".mosaic-extract-outputs.json"
+_COVER_DATE_CACHE = ".mosaic-cover-date-cache.json"
 _SCAN_OUTPUT_MARKER = ".mosaic-scan-output"
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _LEGACY_DOC_CHILDREN = frozenset({_RESULT_NAME, "dl", "imi"})
@@ -64,13 +68,41 @@ def _read_result(path: Path) -> dict[str, Any] | None:
     return cast(dict[str, Any], payload)
 
 
+def _read_cover_date_cache(path: Path) -> dict[str, dict[str, Any]]:
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        logger.warning("ignoring unreadable cover-date cache %s: %s", path, exc)
+        return {}
+    if not isinstance(payload, dict):
+        logger.warning("ignoring malformed cover-date cache %s", path)
+        return {}
+    cleaned: dict[str, dict[str, Any]] = {}
+    for sha, entry in payload.items():
+        if isinstance(sha, str) and isinstance(entry, dict):
+            cleaned[sha] = dict(entry)
+    return cleaned
+
+
+def _write_cover_date_cache(path: Path, payload: dict[str, dict[str, Any]]) -> None:
+    _write_result_json(path, cast(dict[str, Any], payload))
+
+
 def _cached_result_matches(
     cached: dict[str, Any],
     *,
     entity_ref: str,
     as_of: str,
+    as_of_basis: str | None,
 ) -> bool:
-    return cached.get("entity_ref") == entity_ref and cached.get("as_of") == as_of
+    cached_basis = cached.get("as_of_basis")
+    if as_of_basis is None:
+        basis_matches = cached_basis in (None, "")
+    else:
+        basis_matches = cached_basis == as_of_basis
+    return cached.get("entity_ref") == entity_ref and cached.get("as_of") == as_of and basis_matches
 
 
 def _fee_facts_in_document(doc_dir: Path) -> int:
@@ -337,6 +369,7 @@ def _excluded_roots(
         _validate_regular_output_file(output_path / _EXTRACT_OUTPUT_MARKER)
     _validate_regular_output_file(docs_dir / _EXTRACT_OUTPUT_MARKER)
     _validate_regular_output_file(docs_dir / _EXTRACT_OUTPUT_MANIFEST)
+    _validate_regular_output_file(docs_dir / _COVER_DATE_CACHE)
     if manager_path.is_relative_to(docs_dir):
         raise ValueError(
             f"output directory {output_path} collides with manager folder {manager_path}"
@@ -404,6 +437,9 @@ def extract_folder(
 
     manager_name = manager_path.name
     pool_size = workers if workers is not None else min(4, os.cpu_count() or 1)
+    cover_date_cache_path = documents_root / _COVER_DATE_CACHE
+    cover_date_cache = _read_cover_date_cache(cover_date_cache_path)
+    initial_cover_date_cache = {sha: dict(entry) for sha, entry in cover_date_cache.items()}
 
     records: list[dict[str, Any]] = []
     jobs: list[tuple[str, list[Path], Path, str, str, str, str, str, str, str]] = []
@@ -417,7 +453,12 @@ def extract_folder(
             fund_map,
             default_entity_ref=default_entity_ref,
         )
-        as_of, as_of_basis = resolve_as_of(first_path, relative)
+        as_of, as_of_basis = resolve_as_of_for_document(
+            first_path,
+            relative,
+            content_sha256=sha256,
+            cover_date_cache=cover_date_cache,
+        )
         doc_dir = documents_root / sha256
         doc_dir.mkdir(parents=True, exist_ok=True)
         result_path = doc_dir / _RESULT_NAME
@@ -426,6 +467,7 @@ def extract_folder(
             existing,
             entity_ref=entity_ref,
             as_of=as_of,
+            as_of_basis=as_of_basis,
         ):
             records.append(
                 {
@@ -453,6 +495,9 @@ def extract_folder(
                 fund_basis,
             )
         )
+
+    if cover_date_cache != initial_cover_date_cache:
+        _write_cover_date_cache(cover_date_cache_path, cover_date_cache)
 
     def _execute(
         job: tuple[str, list[Path], Path, str, str, str, str, str, str, str],
@@ -518,13 +563,22 @@ def extract_folder(
             _write_result_json(doc_dir / _RESULT_NAME, payload)
 
         result = _read_result(doc_dir / _RESULT_NAME)
+        record_as_of = as_of
+        record_basis = as_of_basis
+        if result is not None:
+            cached_as_of = result.get("as_of")
+            if isinstance(cached_as_of, str) and cached_as_of:
+                record_as_of = cached_as_of
+            cached_basis = result.get("as_of_basis")
+            if isinstance(cached_basis, str) and cached_basis:
+                record_basis = cached_basis
         return {
             "sha256": sha256,
             "paths": [str(p.relative_to(manager_path)) for p in sorted(paths)],
             "entity_ref": entity_ref,
             "fund_basis": fund_basis,
-            "as_of": as_of,
-            "as_of_basis": as_of_basis,
+            "as_of": record_as_of,
+            "as_of_basis": record_basis,
             "status": _document_status(result, run_status=run_status),
         }
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from manager_mosaic import scan
-from manager_mosaic.documents import fund_slug, load_fund_map, resolve_fund, sha256_file
+from manager_mosaic.documents import find_pdfs, fund_slug, load_fund_map, resolve_fund, sha256_file
 from manager_mosaic.extract_folder import (
     _is_legacy_documents_dir,
     _is_legacy_documents_manifest,
@@ -20,16 +21,55 @@ from manager_mosaic.extract_folder import (
     _NoPdfsFoundError,
     extract_folder,
 )
-from manager_mosaic.importer import (
-    _candidates_after_explicit_replacement,
-    _pick_latest_by_as_of_document_id,
-)
+from manager_mosaic.importer import _latest_distinct_statements, _values_differ
 
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
 _FUNDS_DIR = "funds"
 _EXTRACTION_FAILURES = {"error", "worker_crash", "timeout"}
 _DEFAULT_SCAN_OUTPUT = Path("mosaic-scan-run")
+_RUNNER_REQUIREMENTS = "runner-requirements.txt"
+_RUNNER_IMPORTS: tuple[tuple[str, str], ...] = (
+    ("doc_lineage", "doc_lineage.ingest"),
+    ("doc_lineage", "doc_lineage.emit.reference_run"),
+    ("inv_man_intake", "inv_man_intake.cli.ingest"),
+    ("deliverable_render", "deliverable_render.cli.render_html"),
+)
+
+
+def _missing_runner_packages() -> list[str]:
+    """Return upstream producer package names that are not importable."""
+    missing: list[str] = []
+    seen: set[str] = set()
+    for package, module in _RUNNER_IMPORTS:
+        try:
+            importlib.import_module(module)
+        except ImportError:
+            if package not in seen:
+                missing.append(package)
+                seen.add(package)
+    return missing
+
+
+def _runner_preflight_message() -> str | None:
+    """Actionable stderr text when runner producer packages are missing."""
+    missing = _missing_runner_packages()
+    if not missing:
+        return None
+    names = ", ".join(missing)
+    return (
+        f"error: mosaic-run requires {names}; "
+        f"install producer packages with: pip install -r {_RUNNER_REQUIREMENTS}"
+    )
+
+
+def _would_extract_pdfs(manager_dir: Path, *, tree: bool) -> bool:
+    """Return whether ``mosaic-run`` would launch per-PDF workers for this folder."""
+    if tree:
+        return any(sub.is_dir() and find_pdfs(sub) for sub in sorted(manager_dir.iterdir()))
+    return bool(find_pdfs(manager_dir))
+
+
 _SCAN_OUTPUT_MARKER = ".mosaic-scan-output"
 _EXTRACT_OUTPUT_MARKER = ".mosaic-extract-output"
 _SCAN_ROOT_MANIFEST = ".mosaic-scan-outputs.json"
@@ -61,33 +101,70 @@ def _read_fee_facts(run_dir: Path) -> tuple[str | None, list[dict[str, Any]]]:
     return (producer if isinstance(producer, str) else None), fee_facts
 
 
-def _statements_not_shown(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return fee statements that are not the latest of their producer.
+def _statements_differ(stmt_a: dict[str, Any], stmt_b: dict[str, Any]) -> bool:
+    """Compare fee values as the importer does; values it cannot compare count as different."""
+    values_a = stmt_a.get("values")
+    values_b = stmt_b.get("values")
+    if not isinstance(values_a, list) or not isinstance(values_b, list):
+        return True
+    if any(
+        isinstance(value, bool) or not isinstance(value, (int, float))
+        for value in [*values_a, *values_b]
+    ):
+        return True
+    return _values_differ(values_a, values_b)
 
-    Honors explicit ``supersedes_variable_id`` links, then ``(as_of, document_id)`` tie-breaks,
-    as the importer picks its winner.
+
+def _latest_by_producer(
+    statements: list[dict[str, Any]],
+) -> dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
+    """Split each producer's statements into ``(shown, hidden)`` as the importer does.
+
+    Shown statements have distinct values at the latest date after explicit replacements.
+    Replaced statements, older statements, and agreeing same-date copies are hidden.
     """
     by_producer: dict[str, list[dict[str, Any]]] = {}
     for statement in statements:
         by_producer.setdefault(statement["producer"], []).append(statement)
-    hidden: list[dict[str, Any]] = []
+    result: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for producer in sorted(by_producer):
         candidates = by_producer[producer]
-        eligible = _candidates_after_explicit_replacement(candidates)
-        winner = _pick_latest_by_as_of_document_id(eligible)
-        for statement in candidates:
-            if statement is winner:
-                continue
+        shown = _latest_distinct_statements(candidates, differ=_statements_differ)
+        hidden = [stmt for stmt in candidates if not any(stmt is kept for kept in shown)]
+        result[producer] = (shown, hidden)
+    return result
+
+
+def _statements_not_shown(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return fee statements hidden behind a producer's latest statement."""
+    hidden: list[dict[str, Any]] = []
+    for producer, (shown, not_shown) in _latest_by_producer(statements).items():
+        for statement in not_shown:
             hidden.append(
                 {
                     "sha256": statement["sha256"],
                     "producer": producer,
                     "as_of": statement["as_of"],
-                    "shown_instead": winner["sha256"],
+                    "shown_instead": shown[0]["sha256"],
                 }
             )
     hidden.sort(key=lambda item: (item["producer"], item["as_of"], item["sha256"]))
     return hidden
+
+
+def _same_date_conflicts(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return producers whose latest-date fee statements disagree with each other."""
+    conflicts: list[dict[str, Any]] = []
+    for producer, (shown, _) in _latest_by_producer(statements).items():
+        if len(shown) > 1:
+            conflicts.append(
+                {
+                    "producer": producer,
+                    "as_of": shown[0]["as_of"],
+                    "documents": sorted(stmt["sha256"] for stmt in shown),
+                }
+            )
+    return conflicts
 
 
 def _run_stage(command: list[str]) -> tuple[int, str, str]:
@@ -136,6 +213,7 @@ def _run_fund(
         "producers": sorted({statement["producer"] for statement in statements}),
         "importer_counts": None,
         "statements_not_shown": _statements_not_shown(statements),
+        "same_date_conflicts": _same_date_conflicts(statements),
         "page": None,
     }
     if not statements:
@@ -238,6 +316,10 @@ def run_manager(
             if not fee_facts:
                 continue
             first = fee_facts[0]
+            fee_facts = sorted(
+                fee_facts,
+                key=lambda fact: fact["step"] if isinstance(fact.get("step"), int) else 0,
+            )
             fund["statements"].append(
                 {
                     "sha256": record["sha256"],
@@ -246,6 +328,7 @@ def run_manager(
                     "as_of": str(first.get("as_of", record["as_of"])),
                     "document_id": str(first.get("document_id", "")),
                     "facts": fee_facts,
+                    "values": [fact.get("value") for fact in fee_facts],
                 }
             )
         if len(document_errors) == errors_before and len(fund["statements"]) == statements_before:
@@ -280,6 +363,13 @@ def run_manager(
             print(
                 f"{fund['name']}: {len(hidden)} statement(s) with fee facts not shown "
                 "(not the latest of their producer)",
+                file=sys.stderr,
+            )
+        for conflict in summary["same_date_conflicts"]:
+            print(
+                f"{fund['name']}: {conflict['producer']} gave "
+                f"{len(conflict['documents'])} conflicting fee statements dated "
+                f"{conflict['as_of']}; all are shown as a discrepancy",
                 file=sys.stderr,
             )
 
@@ -680,6 +770,7 @@ def run_scan(
         raise _NoPdfsFoundError(f"no PDF files under {target_path}")
 
     documents = [merged_docs[key] for key in sorted(merged_docs)]
+    readable_documents = sum(1 for doc in documents if doc.get("status") == "ok")
     output_path.mkdir(parents=True, exist_ok=True)
     if mark_output:
         _write_scan_marker(output_path)
@@ -715,6 +806,8 @@ def run_scan(
         "errors": errors,
         "detail_path": detail_path,
         "errors_path": errors_path,
+        "readable_documents": readable_documents,
+        "documents_discovered": len(documents),
     }
 
 
@@ -766,6 +859,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: invalid fund map: {exc}", file=sys.stderr)
         return 2
 
+    if _would_extract_pdfs(manager_dir, tree=bool(args.scan and args.tree)) and (
+        preflight := _runner_preflight_message()
+    ):
+        print(preflight, file=sys.stderr)
+        return 2
+
     if args.scan:
         output_dir = args.output if args.output is not None else _DEFAULT_SCAN_OUTPUT
         try:
@@ -791,6 +890,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"fund map: {args.fund_map}", file=sys.stderr)
         print(f"errors: {len(result['errors'])}", file=sys.stderr)
         print(f"detail: {result['detail_path']}", file=sys.stderr)
+        if result["readable_documents"] == 0:
+            discovered = result["documents_discovered"]
+            print(
+                f"error: no PDFs could be read (0 of {discovered} discovered)",
+                file=sys.stderr,
+            )
+            return 1
         return 0
 
     if args.output is None:

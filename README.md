@@ -4,6 +4,38 @@ Every source of manager communication says something about the same investment. 
 
 Created 2026-09-04 on the owner's decision, after an inventory of the work environment found the nearest existing tool to be phase one only: a hand-edited data file rendered to a single page, with no comparable synthesis view yet.
 
+## Install
+
+`pip install -e .` installs Manager-Mosaic: the store validator, discrepancy and thesis APIs, `mosaic-import`, and the modules those commands call. It does not install the upstream PDF producers.
+
+`mosaic-run` chains those producers with import and (by default) HTML rendering. Install them separately before using `mosaic-run`:
+
+```bash
+pip install -r runner-requirements.txt
+```
+
+That file pins `stranske/Inv-Man-Intake` (with Doc-Lineage), and `stranske/Deliverable-Render` at fixed commits.
+
+## Manager folder run (`mosaic-run`)
+
+With runner dependencies installed, point `mosaic-run` at a folder of manager PDFs.
+
+**Page generation** — extract fee facts, import per fund, and write one HTML page per fund that has fee facts:
+
+```bash
+mosaic-run <manager_dir> --output <dir> [--fund-map <path>]
+```
+
+Stdout is one JSON summary line (`documents`, `pages_written`, error counts, …); exit `0` when every fund and document succeeded, `1` when any fund or document error was recorded, or `2` when the folder is missing, has no PDFs, or producer packages from `runner-requirements.txt` are not installed (stderr names that file).
+
+**Cross-document fee scan** — extract and count fee disagreements without importing or rendering:
+
+```bash
+mosaic-run <manager_dir> --scan [--tree] [--output <dir>]
+```
+
+`--tree` treats each immediate subfolder as one manager (requires `--scan`). Stdout is one scan summary line; details land under the output directory (default `mosaic-scan-run`). Exit `2` with the same `runner-requirements.txt` install hint when producer packages are missing.
+
 ## Import run folders
 
 Install the package (`pip install -e .`) and run `mosaic-import` across one or more run folders for a single fund:
@@ -20,10 +52,10 @@ The command prints `{"discrepancies": ..., "facts": ..., "groups": ...}` as one 
   2. `render-store.json` — `render-store/v1` store with periods, latest-statement mentions, verbatim `evidence` in `src`, thesis summary, and documents; serialized with sorted keys and a trailing newline.
   3. `document-paths.json` — maps each `source_id` to `source/<sha256><suffix>`; sorted keys and a trailing newline.
   4. `source/<sha256><suffix>` — verbatim binary copies of each cited source file (not JSON; byte-for-byte from the run folder).
-- **Statement selection.** The importer groups facts by fund and fee key (`entity_ref`, `ontology_key`). Each producer's document supplies a statement with contiguous steps (`0, 1, ...`) or one unstepped fact. Within each producer, facts may declare an explicit replacement via `supersedes_variable_id`; linked older statements are set aside before selection. The importer then keeps each producer's greatest `as_of` date and breaks remaining ties by the last `document_id` in sort order. Older statements are marked `superseded` and omitted from the render store and discrepancies.
+- **Statement selection.** The importer groups facts by fund and fee key (`entity_ref`, `ontology_key`). Each producer's document supplies a statement with contiguous steps (`0, 1, ...`) or one unstepped fact. Within each producer's group, `supersedes_variable_id` sets the replaced statement aside before the importer selects the greatest remaining `as_of` date. On that date, equal statements collapse into the one with the last `document_id` in sort order. Distinct statements stay `asserted` and appear in the discrepancy, render-store mentions, and thesis as same-date conflicts. The importer marks replaced statements, older statements, and agreeing copies `superseded` and omits them from the render store and discrepancies.
 - **Reported amounts.** When present, `as_reported_value` must be a finite number (not a boolean or string) and `as_reported_unit` a non-empty string. Malformed optional reported fields are refused with exit code `2` and no output directory; omitted fields still display from the canonical `value` and `unit`.
 - **Comparison modes.** The generic [Mosaic core fact join](docs/contracts/mosaic-core-v1.md#joining-tracked-variables-and-evidence) requires the same normalized period. The importer's latest-statement comparison uses the same fund and fee key and accepts both same-date and cross-date pairs. For example, 1.75% and 1.25% differ whether both were reported on 2025-02-26 or one was reported on 2025-01-23. The importer compares values in their normalized unit using `math.isclose(..., rel_tol=1e-9, abs_tol=1e-12)`, and a difference in the number of steps also counts. Equal statements agree across dates.
-- **Discrepancy and thesis summary.** Each group with differing latest statements emits one `numeric_delta` record. Its `comparison_bases` lists `same_date`, `cross_date`, or both, according to which pairs differed. Each statement retains its original `as_of` date and fact IDs. The render store names the comparison mode in the thesis, lists each producer's values and date, and retains evidence on the mentions. A group with one producer displays `Single producer (uncorroborated).` A group with equivalent latest statements displays `Sources agree.`
+- **Discrepancy and thesis summary.** Each group with differing latest statements emits one `numeric_delta` record, including a group where one producer's same-date statements disagree. Its `comparison_bases` lists `same_date`, `cross_date`, or both, according to which pairs differed. Each statement retains its original `as_of` date and fact IDs. The render store names the comparison mode in the thesis, lists each producer's values and date, and retains evidence on the mentions. A group with one producer and no same-date conflict displays `Single producer (uncorroborated).` A group with equivalent latest statements displays `Sources agree.`
 
 ## Upstream reference runs
 

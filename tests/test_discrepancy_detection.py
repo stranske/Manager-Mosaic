@@ -11,6 +11,7 @@ import pytest
 
 from manager_mosaic.discrepancy import (
     FactRecord,
+    _period_group_key,
     _relative_spread_percent,
     detect_numeric_discrepancies,
 )
@@ -302,3 +303,99 @@ def test_discrepancy_id_preserves_raw_labels_with_json_special_characters() -> N
             r"fund:\alpha",
             ["raw", record.period],
         ]
+
+
+def test_detect_numeric_discrepancies_does_not_compare_differing_units() -> None:
+    base = {
+        "fact_key": "aum.notional",
+        "entity_ref": "fund-alpha",
+        "period": "2025Q1",
+    }
+    usd_vs_eur = [
+        FactRecord(**base, value=1_000_000.0, evidence_id="ev-usd", unit="USD"),
+        FactRecord(**base, value=900_000.0, evidence_id="ev-eur", unit="EUR"),
+    ]
+    assert detect_numeric_discrepancies(usd_vs_eur) == []
+
+    with_unit_vs_none = [
+        FactRecord(**base, value=100.0, evidence_id="ev-with", unit="USD"),
+        FactRecord(**base, value=200.0, evidence_id="ev-without"),
+    ]
+    assert detect_numeric_discrepancies(with_unit_vs_none) == []
+
+    unitless_discrepancies = detect_numeric_discrepancies(_irr_pair())
+    assert len(unitless_discrepancies) == 1
+    assert unitless_discrepancies[0].unit is None
+    assert json.loads(unitless_discrepancies[0].discrepancy_id) == [
+        "performance.irr",
+        "fund-alpha",
+        ["quarter", 2024, 4],
+    ]
+
+    same_usd = [
+        FactRecord(**base, value=100.0, evidence_id="ev-a", unit="USD"),
+        FactRecord(**base, value=200.0, evidence_id="ev-b", unit="USD"),
+    ]
+    usd_discrepancies = detect_numeric_discrepancies(same_usd)
+    assert len(usd_discrepancies) == 1
+    assert usd_discrepancies[0].unit == "USD"
+    assert json.loads(usd_discrepancies[0].discrepancy_id) == [
+        "aum.notional",
+        "fund-alpha",
+        ["quarter", 2025, 1],
+        "USD",
+    ]
+
+    ratio_base = {
+        "fact_key": "performance.fee_rate",
+        "entity_ref": "fund-alpha",
+        "period": "2025Q1",
+        "unit": "ratio_per_year",
+    }
+    same_ratio = [
+        FactRecord(**ratio_base, value=0.0175, evidence_id="ev-rate-a"),
+        FactRecord(**ratio_base, value=0.02, evidence_id="ev-rate-b"),
+    ]
+    ratio_discrepancies = detect_numeric_discrepancies(same_ratio)
+    assert len(ratio_discrepancies) == 1
+    assert ratio_discrepancies[0].unit == "ratio_per_year"
+    assert json.loads(ratio_discrepancies[0].discrepancy_id)[-1] == "ratio_per_year"
+
+
+def test_as_of_periods_preserve_raw_group_key_separate_from_quarters() -> None:
+    as_of_pair = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 10.0, "ev-a"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 15.0, "ev-b"),
+    ]
+    discrepancies = detect_numeric_discrepancies(as_of_pair, threshold_percent=5.0)
+    assert len(discrepancies) == 1
+    assert discrepancies[0].period == "as_of:2025-03-31"
+    assert json.loads(discrepancies[0].discrepancy_id) == [
+        "performance.irr",
+        "fund-alpha",
+        ["raw", "as_of:2025-03-31"],
+    ]
+
+    mixed_quarter_and_as_of = [
+        FactRecord("performance.irr", "fund-alpha", "2025Q1", 10.0, "ev-q1"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 15.0, "ev-as-of"),
+    ]
+    assert detect_numeric_discrepancies(mixed_quarter_and_as_of, threshold_percent=5.0) == []
+
+    padded_vs_unpadded_as_of = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 10.0, "ev-exact"),
+        FactRecord("performance.irr", "fund-alpha", "  as_of:2025-03-31  ", 15.0, "ev-padded"),
+    ]
+    assert detect_numeric_discrepancies(padded_vs_unpadded_as_of, threshold_percent=5.0) == []
+
+    assert _period_group_key("2025Q1") == ("quarter", 2025, 1)
+    assert _period_group_key("2025-Q1") == ("quarter", 2025, 1)
+    assert _period_group_key("Q1 2025") == ("quarter", 2025, 1)
+    assert _period_group_key("as_of:2025-03-31") == ("raw", "as_of:2025-03-31")
+    assert _period_group_key("  as_of:2025-03-31  ") == ("raw", "  as_of:2025-03-31  ")
+    assert _period_group_key("FY2025") == ("raw", "FY2025")
+
+
+def test_fact_record_rejects_blank_unit() -> None:
+    with pytest.raises(ValueError, match=r"unit must be a non-empty string"):
+        FactRecord("metric", "entity", "2025Q1", 1.0, "ev", unit="  ")

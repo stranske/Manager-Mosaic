@@ -466,26 +466,22 @@ def test_explicit_replacement_beats_document_id_tiebreak(tmp_path: Path, run_ord
         else [run_unlinked, run_unlinked_155, run_unlinked_im]
     )
     out_unlinked = tmp_path / "out_unlinked"
-    assert import_runs(unlinked_runs, out_unlinked) == {"groups": 1, "facts": 3, "discrepancies": 0}
+    assert import_runs(unlinked_runs, out_unlinked) == {"groups": 1, "facts": 3, "discrepancies": 1}
     unlinked_records = _load_jsonl(out_unlinked / "mosaic-records.jsonl")
     unlinked_facts = [rec for rec in unlinked_records if rec["record_type"] == "fact"]
-    unlinked_winner = next(
-        rec
-        for rec in unlinked_facts
-        if rec["producer"] == "stranske/Doc-Lineage" and rec["document_id"] == doc_id_17
-    )
-    unlinked_loser = next(
-        rec for rec in unlinked_facts if rec["source_variable_id"] == fee_155["variable_id"]
-    )
-    assert unlinked_winner["status"] == "asserted"
-    assert unlinked_loser["status"] == "superseded"
-    assert all(rec["record_type"] != "discrepancy" for rec in unlinked_records)
+    assert {rec["status"] for rec in unlinked_facts} == {"asserted"}
+    (unlinked_discrepancy,) = [
+        rec for rec in unlinked_records if rec["record_type"] == "discrepancy"
+    ]
+    assert unlinked_discrepancy["comparison_bases"] == ["same_date"]
+    assert unlinked_discrepancy["fact_ids"] == sorted(rec["fact_id"] for rec in unlinked_facts)
 
     unlinked_store = json.loads((out_unlinked / "render-store.json").read_text(encoding="utf-8"))
     unlinked_mentions = unlinked_store["entries"][0]["mentions"]
-    assert len(unlinked_mentions) == 2
+    assert len(unlinked_mentions) == 3
     assert {(mention["producer"], mention["value"]) for mention in unlinked_mentions} == {
         ("stranske/Doc-Lineage", fee_17["value"]),
+        ("stranske/Doc-Lineage", fee_155["value"]),
         ("stranske/Inv-Man-Intake", fee_17["value"]),
     }
 
@@ -555,10 +551,10 @@ def test_latest_statements_explicit_replacement_beats_document_id_tiebreak(
     assert winner["values"] == [0.0155]
 
 
-def test_latest_statements_without_replacement_filter_uses_document_id_tiebreak(
+def test_latest_statements_without_replacement_filter_keeps_both_statements(
     tmp_path: Path,
 ) -> None:
-    """Falsifiability guard: skipping replacement exclusion picks the higher ``document_id``."""
+    """Without replacement exclusion, the replaced statement remains visible as a conflict."""
     old_var = _make_var_id("explicit-replace-old-no-filter")
     run_high, sha_high, _ = _build_run_folder(
         tmp_path,
@@ -594,7 +590,7 @@ def test_latest_statements_without_replacement_filter_uses_document_id_tiebreak(
         grouped = latest_statements(combined)
     winner = grouped[(FUND_REF, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
     assert winner["document_id"] == doc_high
-    assert winner["document_id"] != doc_low
+    assert [stmt["document_id"] for stmt in winner["same_date_conflicts"]] == [doc_low]
 
 
 def test_bpea_fixtures_latest_statements_honors_explicit_link(tmp_path: Path) -> None:
@@ -608,6 +604,122 @@ def test_bpea_fixtures_latest_statements_honors_explicit_link(tmp_path: Path) ->
     winner = grouped[(BPEA_ENTITY, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
     assert winner["document_id"] == doc_id_155
     assert winner["values"] == [fee_155["value"]]
+
+
+def _same_date_specs(values: list[float], tag: str) -> list[dict[str, Any]]:
+    if len(values) == 1:
+        return [{"value": values[0], "as_of": "2025-09-30", "excerpt": f"{tag} fee"}]
+    return [
+        {"value": value, "as_of": "2025-09-30", "step": step, "excerpt": f"{tag} fee {step}"}
+        for step, value in enumerate(values)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("values_a", "values_b"),
+    [([0.0175], [0.015]), ([0.02, 0.015], [0.02, 0.0125])],
+    ids=["unstepped", "stepped"],
+)
+def test_same_producer_same_date_disagreement_surfaces_conflict(
+    tmp_path: Path, values_a: list[float], values_b: list[float]
+) -> None:
+    producer = "vendor/Deck"
+    run_a, sha_a, _ = _build_run_folder(
+        tmp_path,
+        name="run_a",
+        producer=producer,
+        source_filename="a.pdf",
+        source_bytes=b"%PDF-1.4 deck version a",
+        fact_specs=_same_date_specs(values_a, "a"),
+    )
+    run_b, sha_b, _ = _build_run_folder(
+        tmp_path,
+        name="run_b",
+        producer=producer,
+        source_filename="b.pdf",
+        source_bytes=b"%PDF-1.4 deck version b",
+        fact_specs=_same_date_specs(values_b, "b"),
+    )
+    values_by_doc = {f"document:{sha_a}": values_a, f"document:{sha_b}": values_b}
+    schema = json.loads(MOSAIC_CORE_SCHEMA_PATH.read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+
+    outputs = []
+    for order, run_dirs in (("ab", [run_a, run_b]), ("ba", [run_b, run_a])):
+        out_dir = tmp_path / f"out_{order}"
+        counts = import_runs(run_dirs, out_dir)
+        n_facts = len(values_a) + len(values_b)
+        assert counts == {"groups": 1, "facts": n_facts, "discrepancies": 1}
+
+        records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+        facts = [rec for rec in records if rec["record_type"] == "fact"]
+        # Neither document's facts are dropped as superseded by hash order.
+        assert {rec["status"] for rec in facts} == {"asserted"}
+        assert {rec["document_id"] for rec in facts} == set(values_by_doc)
+
+        (discrepancy,) = [rec for rec in records if rec["record_type"] == "discrepancy"]
+        assert discrepancy["discrepancy_kind"] == "numeric_delta"
+        assert discrepancy["status"] == "open"
+        assert discrepancy["comparison_bases"] == ["same_date"]
+        assert discrepancy["fact_ids"] == sorted(rec["fact_id"] for rec in facts)
+        fact_by_id = {rec["fact_id"]: rec for rec in facts}
+        stated = {}
+        for statement in discrepancy["statements"]:
+            assert (statement["producer"], statement["as_of"]) == (producer, "2025-09-30")
+            (document_id,) = {fact_by_id[fid]["document_id"] for fid in statement["fact_ids"]}
+            stated[document_id] = statement["values"]
+        assert stated == values_by_doc
+        for record in records:
+            assert list(validator.iter_errors(record)) == []
+
+        store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+        (entry,) = store["entries"]
+        mentions_by_source: dict[str, list[float]] = {}
+        for mention in entry["mentions"]:
+            assert mention["producer"] == producer
+            source = f"document:{mention['src']['source_id']}"
+            mentions_by_source.setdefault(source, []).append(mention["value"])
+        assert mentions_by_source == values_by_doc
+        assert {doc["stable_id"] for doc in store["documents"]} == {sha_a, sha_b}
+        assert "Single producer" not in entry["thesis"]
+        assert entry["thesis"].startswith("Sources differ in same-date comparisons.")
+        assert "conflicting same-date statement" in entry["thesis"]
+        for value in [*values_a, *values_b]:
+            assert f"{value} ratio_per_year" in entry["thesis"]
+
+        outputs.append(
+            [
+                (out_dir / name).read_bytes()
+                for name in ("mosaic-records.jsonl", "render-store.json")
+            ]
+        )
+
+    assert outputs[0] == outputs[1]
+
+
+def test_same_producer_same_date_agreement_keeps_one_statement(tmp_path: Path) -> None:
+    run_dirs = [
+        _build_run_folder(
+            tmp_path,
+            name=name,
+            producer="vendor/Deck",
+            source_filename=f"{name}.pdf",
+            source_bytes=f"%PDF-1.4 {name}".encode(),
+            fact_specs=[{"value": 0.015, "as_of": "2025-09-30"}],
+        )[0]
+        for name in ("copy_a", "copy_b")
+    ]
+    out_dir = tmp_path / "out"
+
+    counts = import_runs(run_dirs, out_dir)
+
+    assert counts == {"groups": 1, "facts": 2, "discrepancies": 0}
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    assert sorted(rec["status"] for rec in records) == ["asserted", "superseded"]
+    store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    assert store["entries"][0]["thesis"] == (
+        "Single producer (uncorroborated). vendor/Deck (2025-09-30): 0.015 ratio_per_year."
+    )
 
 
 @pytest.mark.parametrize(
@@ -1224,7 +1336,7 @@ def test_additional_refusals_and_edge_cases(
         field_name="as_reported_value",
     )
 
-    # Equal as_of tie-break picks document_id sorting last
+    # Equal as_of statements that disagree are all kept; none is dropped by document_id
     run_tie_1, sha_1, _ = _build_run_folder(
         tmp_path,
         name="tie_1",
@@ -1243,8 +1355,14 @@ def test_additional_refusals_and_edge_cases(
     )
     combined = load_fact_file(run_tie_1) + load_fact_file(run_tie_2)
     grouped = latest_statements(combined)
-    winner = grouped[(FUND_REF, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
+    from manager_mosaic.importer import _producer_latest_statements
+
+    latest = grouped[(FUND_REF, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
+    winner = max(_producer_latest_statements(latest), key=lambda stmt: stmt["document_id"])
     assert winner["document_id"] == max(f"document:{sha_1}", f"document:{sha_2}")
+    assert [
+        (stmt["document_id"], stmt["values"]) for stmt in _producer_latest_statements(latest)
+    ] == sorted([(f"document:{sha_1}", [0.01]), (f"document:{sha_2}", [0.02])])
 
     # main returns 0 and prints JSON counts; fallback value text without as_reported_unit
     out_cli = tmp_path / "out_cli"

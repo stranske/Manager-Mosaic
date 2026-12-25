@@ -9,7 +9,7 @@ import json
 import math
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 from itertools import combinations
 from pathlib import Path
@@ -435,14 +435,29 @@ def _candidates_after_explicit_replacement(
     return remaining or list(candidates)
 
 
-def _pick_latest_by_as_of_document_id(candidates: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    return max(candidates, key=lambda stmt: (stmt["as_of"], stmt["document_id"]))
+def _latest_distinct_statements(
+    candidates: Sequence[dict[str, Any]],
+    *,
+    differ: Callable[[dict[str, Any], dict[str, Any]], bool],
+) -> list[dict[str, Any]]:
+    """Select distinct statements at the latest eligible date in descending document order."""
+    eligible = _candidates_after_explicit_replacement(candidates)
+    latest_as_of = max(stmt["as_of"] for stmt in eligible)
+    shown: list[dict[str, Any]] = []
+    for stmt in sorted(
+        (stmt for stmt in eligible if stmt["as_of"] == latest_as_of),
+        key=lambda stmt: stmt["document_id"],
+        reverse=True,
+    ):
+        if all(differ(stmt, kept) for kept in shown):
+            shown.append(stmt)
+    return shown
 
 
 def latest_statements(
     facts: Sequence[dict[str, Any]],
 ) -> dict[tuple[str, str], dict[str, dict[str, Any]]]:
-    """Group facts by ``(entity_ref, ontology_key)`` and keep each producer's latest statement."""
+    """Group facts by ``(entity_ref, ontology_key)`` and keep each producer's latest statements."""
     statement_buckets: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
     for fact in facts:
         bucket_key = (
@@ -496,11 +511,28 @@ def latest_statements(
         producer_map: dict[str, dict[str, Any]] = {}
         for producer in sorted(by_group_and_producer[group_key]):
             candidates = by_group_and_producer[group_key][producer]
-            eligible = _candidates_after_explicit_replacement(candidates)
-            winner = _pick_latest_by_as_of_document_id(eligible)
+            winner, *conflicts = _latest_distinct_statements(candidates, differ=_statements_differ)
+            winner["same_date_conflicts"] = conflicts
             producer_map[producer] = winner
         result[group_key] = producer_map
     return result
+
+
+def _producer_latest_statements(stmt: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return a producer's latest statement and its same-date conflicts, by ``document_id``."""
+    return sorted(
+        [stmt, *stmt.get("same_date_conflicts", [])], key=lambda item: item["document_id"]
+    )
+
+
+def _values_differ(values_a: Sequence[int | float], values_b: Sequence[int | float]) -> bool:
+    """Return whether two statements' values differ in step count or any step value."""
+    if len(values_a) != len(values_b):
+        return True
+    return any(
+        not math.isclose(val_a, val_b, rel_tol=1e-9, abs_tol=1e-12)
+        for val_a, val_b in zip(values_a, values_b, strict=True)
+    )
 
 
 def _statements_differ(stmt_a: dict[str, Any], stmt_b: dict[str, Any]) -> bool:
@@ -509,14 +541,7 @@ def _statements_differ(stmt_a: dict[str, Any], stmt_b: dict[str, Any]) -> bool:
             f"cannot compare statements with different units: "
             f"{stmt_a['unit']!r} vs {stmt_b['unit']!r}"
         )
-    values_a: list[int | float] = stmt_a["values"]
-    values_b: list[int | float] = stmt_b["values"]
-    if len(values_a) != len(values_b):
-        return True
-    return any(
-        not math.isclose(val_a, val_b, rel_tol=1e-9, abs_tol=1e-12)
-        for val_a, val_b in zip(values_a, values_b, strict=True)
-    )
+    return _values_differ(stmt_a["values"], stmt_b["values"])
 
 
 def _make_fact_id(fact: dict[str, Any]) -> str:
@@ -557,17 +582,20 @@ def _format_thesis(
     latest_by_producer: dict[str, dict[str, Any]],
     comparison_bases: Sequence[str],
 ) -> str:
-    if len(latest_by_producer) == 1:
-        lead = "Single producer (uncorroborated)."
-    elif comparison_bases:
+    if comparison_bases:
         basis_label = " and ".join(basis.replace("_", "-") for basis in comparison_bases)
         lead = f"Sources differ in {basis_label} comparisons."
+    elif len(latest_by_producer) == 1:
+        lead = "Single producer (uncorroborated)."
     else:
         lead = "Sources agree."
     clauses = [lead]
     for producer in sorted(latest_by_producer):
         stmt = latest_by_producer[producer]
-        values_text = ", then ".join(_format_fact_value(fact) for fact in stmt["facts"])
+        values_text = "; conflicting same-date statement: ".join(
+            ", then ".join(_format_fact_value(fact) for fact in same_date["facts"])
+            for same_date in _producer_latest_statements(stmt)
+        )
         clauses.append(f"{producer} ({stmt['as_of']}): {values_text}.")
     return " ".join(clauses)
 
@@ -598,7 +626,10 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
     latest_statement_keys: set[tuple[str, str, str, str]] = set()
     for (entity_ref, ontology_key), producer_map in grouped_latest.items():
         for producer, stmt in producer_map.items():
-            latest_statement_keys.add((entity_ref, ontology_key, producer, stmt["document_id"]))
+            for same_date in _producer_latest_statements(stmt):
+                latest_statement_keys.add(
+                    (entity_ref, ontology_key, producer, same_date["document_id"])
+                )
 
     fact_records: list[dict[str, Any]] = []
     for fact in all_facts:
@@ -640,10 +671,15 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
         entity_ref, ontology_key = group_key
         producer_map = grouped_latest[group_key]
         producers = sorted(producer_map)
+        shown_statements = [
+            same_date
+            for producer in producers
+            for same_date in _producer_latest_statements(producer_map[producer])
+        ]
         comparison_bases = sorted(
             {
                 "same_date" if left["as_of"] == right["as_of"] else "cross_date"
-                for left, right in combinations(producer_map.values(), 2)
+                for left, right in combinations(shown_statements, 2)
                 if _statements_differ(left, right)
             }
         )
@@ -652,13 +688,12 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
         if comparison_bases:
             statement_entries: list[dict[str, Any]] = []
             group_fact_ids: list[str] = []
-            for producer in producers:
-                stmt = producer_map[producer]
+            for stmt in shown_statements:
                 stmt_fact_ids = [_make_fact_id(fact) for fact in stmt["facts"]]
                 group_fact_ids.extend(stmt_fact_ids)
                 statement_entries.append(
                     {
-                        "producer": producer,
+                        "producer": stmt["producer"],
                         "as_of": stmt["as_of"],
                         "unit": stmt["unit"],
                         "values": list(stmt["values"]),
@@ -706,8 +741,12 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
         latest_dates.update(group_dates)
 
         mentions: list[dict[str, Any]] = []
-        for producer in sorted(producer_map):
-            stmt = producer_map[producer]
+        for stmt in [
+            same_date
+            for producer in sorted(producer_map)
+            for same_date in _producer_latest_statements(producer_map[producer])
+        ]:
+            producer = stmt["producer"]
             for fact in stmt["facts"]:
                 source_id = fact["evidence"]["source_id"]
                 src_path = Path(fact["_source_path"])

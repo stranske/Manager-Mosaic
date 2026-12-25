@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -71,6 +72,30 @@ def _run_step(
         raise StepError(command, combined)
 
 
+def _run_step_capture(
+    command: Sequence[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> str:
+    try:
+        completed = subprocess.run(
+            list(command),
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except OSError as exc:
+        raise StepError(command, str(exc)) from exc
+    except subprocess.CalledProcessError as exc:
+        parts = [part for part in (exc.stdout.strip(), exc.stderr.strip()) if part]
+        combined = "\n".join(parts) if parts else f"exited with status {exc.returncode}"
+        raise StepError(command, combined) from exc
+    return completed.stdout.strip()
+
+
 def _venv_bin_dir(venv_dir: Path) -> Path:
     bin_dir = venv_dir / ("Scripts" if os.name == "nt" else "bin")
     if bin_dir.is_dir():
@@ -108,7 +133,8 @@ def _write_pins(pins_path: Path, data: dict[str, Any]) -> None:
         raise
 
 
-def _replace_fixture_dir(out_dir: Path, target_dir: Path) -> None:
+def _replace_fixture_dir(out_dir: Path, target_dir: Path) -> Path | None:
+    """Swap committed fixture contents. Returns backup dir until pins are written successfully."""
     staging_dir = Path(tempfile.mkdtemp(prefix=f".{target_dir.name}.tmp-", dir=target_dir.parent))
     backup_dir: Path | None = None
     try:
@@ -129,9 +155,22 @@ def _replace_fixture_dir(out_dir: Path, target_dir: Path) -> None:
             backup_dir.rename(target_dir)
         shutil.rmtree(staging_dir, ignore_errors=True)
         raise
-    else:
-        if backup_dir is not None and backup_dir.exists():
-            shutil.rmtree(backup_dir)
+
+    return backup_dir
+
+
+def _restore_fixture_dir(target_dir: Path, backup_dir: Path | None) -> None:
+    if backup_dir is not None and backup_dir.exists():
+        if target_dir.exists():
+            shutil.rmtree(target_dir)
+        backup_dir.rename(target_dir)
+    elif target_dir.exists():
+        shutil.rmtree(target_dir)
+
+
+def _discard_fixture_backup(backup_dir: Path | None) -> None:
+    if backup_dir is not None and backup_dir.exists():
+        shutil.rmtree(backup_dir)
 
 
 def _refresh_pin(
@@ -160,6 +199,16 @@ def _refresh_pin(
         git_env = _git_env()
         _run_step(["git", "clone", repo_url, str(clone_dir)], env=git_env)
         _run_step(["git", "checkout", target_commit], cwd=clone_dir, env=git_env)
+        resolved_commit = _run_step_capture(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=clone_dir,
+            env=git_env,
+        )
+        if not re.match(r"^[0-9a-f]{40}$", resolved_commit):
+            raise StepError(
+                ["git", "rev-parse", "--verify", "HEAD"],
+                f"resolved commit {resolved_commit!r} is not a valid 40-character SHA",
+            )
         _run_step([sys.executable, "-m", "venv", str(venv_dir)])
 
         venv_bin = _venv_bin_dir(venv_dir)
@@ -193,15 +242,28 @@ def _refresh_pin(
         committed_matches = committed_facts.is_file() and _sha256_file(committed_facts) == new_hash
 
         if new_hash == old_hash and committed_matches:
-            if commit_override is not None and pin["commit"] != target_commit:
-                pin["commit"] = target_commit
-                _write_pins(pins_path, pins_data)
+            if commit_override is not None and pin["commit"] != resolved_commit:
+                old_commit = str(pin["commit"])
+                pin["commit"] = resolved_commit
+                try:
+                    _write_pins(pins_path, pins_data)
+                except BaseException:
+                    pin["commit"] = old_commit
+                    raise
             return f"unchanged {name}"
 
-        _replace_fixture_dir(out_dir, target_dir)
-        pin["commit"] = target_commit
+        backup_dir = _replace_fixture_dir(out_dir, target_dir)
+        old_commit = str(pin["commit"])
+        pin["commit"] = resolved_commit
         pin["facts_sha256"] = new_hash
-        _write_pins(pins_path, pins_data)
+        try:
+            _write_pins(pins_path, pins_data)
+        except BaseException:
+            pin["commit"] = old_commit
+            pin["facts_sha256"] = old_hash
+            _restore_fixture_dir(target_dir, backup_dir)
+            raise
+        _discard_fixture_backup(backup_dir)
         return f"updated {name} {old_hash} -> {new_hash}"
 
 
@@ -257,6 +319,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"failed command: {shlex.join(exc.command)}", file=sys.stderr)
             if exc.output:
                 print(exc.output, file=sys.stderr)
+            return 1
+        except OSError as exc:
+            print(f"error: failed to write upstream fixtures: {exc}", file=sys.stderr)
             return 1
         print(message)
 

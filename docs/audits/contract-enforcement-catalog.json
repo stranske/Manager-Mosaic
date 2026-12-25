@@ -1085,6 +1085,70 @@
       "probe_name": "test_as_of_order_filename_then_year_folder_then_mtime"
     },
     {
+      "source": "src/manager_mosaic/documents.py:extract_printed_as_of",
+      "classification": "already-correct",
+      "rule": "Parse labeled as-of or report dates from recovered document text into ISO calendar dates.",
+      "issues": [
+        265
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#265); printed as-of precedence over filename and mtime; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_extract_printed_as_of_reads_labeled_dates"
+    },
+    {
+      "source": "src/manager_mosaic/documents.py:cover_text_from_ingest_dir",
+      "classification": "already-correct",
+      "rule": "Join segment text from pages up to `_COVER_PAGE_LIMIT` (currently 2) in a doc_lineage ingest directory for as-of extraction.",
+      "issues": [
+        265
+      ],
+      "probe": "tests/test_document_worker.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#265); printed as-of precedence over filename and mtime; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_printed_document_date_overrides_cli_as_of"
+    },
+    {
+      "source": "src/manager_mosaic/documents.py:recover_cover_text",
+      "classification": "already-correct",
+      "rule": "Run doc_lineage ingest on a PDF and return cover text from pages up to `_COVER_PAGE_LIMIT` (currently 2) for as-of parsing, or None on failure.",
+      "issues": [
+        265
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#265); printed as-of precedence over filename and mtime; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_printed_document_date_beats_mtime_and_folder"
+    },
+    {
+      "source": "src/manager_mosaic/documents.py:resolve_as_of_for_document",
+      "classification": "already-correct",
+      "rule": "Prefer printed document as-of text, then filename, year folder, and file mtime.",
+      "issues": [
+        265
+      ],
+      "probe": "tests/test_extract_folder.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "PDF extraction pipeline (#265); printed as-of precedence over filename and mtime; outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_printed_document_date_beats_mtime_and_folder"
+    },
+    {
       "source": "src/manager_mosaic/document_worker.py:run_document",
       "classification": "already-correct",
       "rule": "Per-PDF Doc-Lineage and Inv-Man-Intake worker; text-layer gate, producer isolation, result.json.",
@@ -1167,7 +1231,7 @@
     {
       "source": "src/manager_mosaic/run.py:main",
       "classification": "already-correct",
-      "rule": "CLI entry point for mosaic-run; one JSON summary line on stdout; exit 0, 1 on any fund error, 2 when no PDFs were found.",
+      "rule": "CLI entry point for mosaic-run; preflight exits 2 with runner-requirements.txt install hint when producer packages are missing; one JSON summary line on stdout; exit 0, 1 on any fund error, 2 when no PDFs were found.",
       "issues": [
         215
       ],
@@ -1178,7 +1242,7 @@
       "contracts": [
         "docs/PRODUCT_CONTRACT.md"
       ],
-      "probe_name": "test_empty_folder_exits_2"
+      "probe_name": "test_mosaic_run_fails_fast_with_install_hint_when_runner_deps_missing"
     },
     {
       "source": "src/manager_mosaic/run.py:run_scan",

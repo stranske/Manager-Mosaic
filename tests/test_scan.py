@@ -1202,13 +1202,59 @@ def test_tree_error_merge_preserves_semicolon_in_manager_name(
         ["--scan", "--tree", str(root), "--output", str(out_dir), "--fund-map", str(fund_map)]
     )
 
-    assert exit_code == 0
+    assert exit_code == 1
     capsys.readouterr()
     error_rows = _read_csv(out_dir / "scan-errors.csv")
     assert len(error_rows) == 1
     assert error_rows[0]["status"] == "worker_crash"
     assert error_rows[0]["message"] == "boom"
     assert error_rows[0]["paths"] == f"{Path('B') / 'memo.pdf'}; {Path('Z; A') / 'memo.pdf'}"
+
+
+@pytest.mark.parametrize(
+    ("setup", "errors_expected"),
+    [
+        ("worker_crash", True),
+        ("no_text_layer", False),
+    ],
+)
+def test_scan_exits_nonzero_when_no_pdf_could_be_read(
+    setup: str,
+    errors_expected: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    producers_installed: None,
+) -> None:
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    if setup == "worker_crash":
+        del producers_installed
+        (manager_dir / "memo.pdf").write_bytes(_text_pdf("Memo text"))
+
+        def failing_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+            del command, timeout_seconds
+            return 1, "boom\n", "boom"
+
+        monkeypatch.setattr(extract_folder_module, "_run_worker", failing_worker)
+    else:
+        (manager_dir / "blank.pdf").write_bytes(EMPTY_PDF)
+
+    out_dir = tmp_path / "scan-out"
+    exit_code = main(["--scan", str(manager_dir), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+    assert "no pdfs could be read" in captured.err.lower()
+    assert "0 of 1 discovered" in captured.err.lower()
+    assert (out_dir / "scan-detail.csv").is_file()
+    assert (out_dir / "scan-errors.csv").is_file()
+    error_rows = _read_csv(out_dir / "scan-errors.csv")
+    if errors_expected:
+        assert len(error_rows) >= 1
+        assert error_rows[0]["status"] == "worker_crash"
+    else:
+        assert error_rows == []
 
 
 def test_scan_does_not_mark_preexisting_nonempty_output_dir_as_generated(

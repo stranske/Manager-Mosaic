@@ -45,6 +45,7 @@ class FactRecord:
     value: float
     evidence_id: str
     basis: FactBasis = "unknown"
+    unit: str | None = None
 
     def __post_init__(self) -> None:
         _require_non_blank_id("fact_key", self.fact_key)
@@ -64,6 +65,8 @@ class FactRecord:
             raise ValueError(f"fact value must be a finite number, got {self.value!r}")
         if not math.isfinite(self.value):
             raise ValueError(f"fact value must be finite, got {self.value!r}")
+        if self.unit is not None and (not isinstance(self.unit, str) or not self.unit.strip()):
+            raise ValueError(f"unit must be a non-empty string when provided, got {self.unit!r}")
 
 
 @dataclass(frozen=True, slots=True)

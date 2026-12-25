@@ -11,7 +11,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from manager_mosaic.documents import WORKER_VERSION, sha256_file
+from manager_mosaic.documents import (
+    WORKER_VERSION,
+    cover_text_from_ingest_dir,
+    extract_printed_as_of,
+    sha256_file,
+)
 
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _DL_DIR = "dl"
@@ -157,10 +162,11 @@ def run_document(
         raise SystemExit(f"doc_lineage is required for document worker: {exc}") from exc
 
     with tempfile.TemporaryDirectory(prefix="mosaic-text-check-") as tmp:
+        ingest_dir = Path(tmp)
         try:
             ingest_document(
                 pdf_path,
-                output_dir=Path(tmp),
+                output_dir=ingest_dir,
                 allow_docling=False,
                 ocr_enabled=False,
             )
@@ -178,6 +184,10 @@ def run_document(
                 _write_result_json(out_dir, result)
                 return result
             raise
+        printed = extract_printed_as_of(cover_text_from_ingest_dir(ingest_dir))
+        if printed is not None:
+            as_of = printed
+            as_of_basis = "document_text"
 
     dl_dir = out_dir / _DL_DIR
     imi_dir = out_dir / _IMI_DIR
