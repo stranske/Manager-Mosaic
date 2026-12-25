@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Literal
 
 from manager_mosaic.fact_keys import (
@@ -102,7 +103,7 @@ def evaluate_claim(
             evidence_ids=(),
         )
 
-    period_keys: list[tuple[tuple[int, int, str], FactRecord]] = []
+    period_keys: list[tuple[date, FactRecord]] = []
     for fact in matching:
         try:
             period_keys.append((period_chronology_key(fact.period), fact))
