@@ -4,11 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from scripts.check_deliberate_break import (
-    _fallback_marker,
-    _pytest_command,
-    parse_deliberate_break_spec,
-)
+from scripts.check_deliberate_break import _pytest_command, parse_deliberate_break_spec
 
 
 def test_parse_deliberate_break_spec_reads_pytest_node_id() -> None:
@@ -37,19 +33,15 @@ def test_pytest_command_clears_addopts() -> None:
     assert command[1:4] == ("-m", "pytest", "tests/test_example.py::test_gate")
 
 
-def test_fallback_marker_parses_pytest_node_id_and_src_break_file() -> None:
-    section = (
-        "- [ ] Named test: `tests/test_extract_folder.py::test_printed_document_date_beats_mtime_and_folder` "
-        "asserts behavior.\n"
-        "- [ ] Deliberate-break and revert: put the old behaviour back "
-        "(skipping printed-date extraction), see the named test fail, revert.\n"
-    )
-    markdown = (
-        section
-        + "\n"
-        + "In `src/manager_mosaic/documents.py:113-139`, inspect recovered document text.\n"
-    )
-    spec = _fallback_marker(section, markdown)
+def test_parse_deliberate_break_spec_reads_explicit_marker_for_issue_265() -> None:
+    body = """\
+<!-- deliberate-break: test=tests/test_extract_folder.py::test_printed_document_date_beats_mtime_and_folder test-file=tests/test_extract_folder.py break-file=src/manager_mosaic/documents.py -->
+
+#### Acceptance criteria
+- [x] Named test: `tests/test_extract_folder.py::test_printed_document_date_beats_mtime_and_folder` asserts behavior.
+- [x] Deliberate-break and revert: put the old behaviour back, see the named test fail, revert.
+"""
+    spec = parse_deliberate_break_spec(body)
     assert spec is not None
     assert spec.test_id == (
         "tests/test_extract_folder.py::test_printed_document_date_beats_mtime_and_folder"

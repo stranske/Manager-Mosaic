@@ -1103,7 +1103,7 @@
     {
       "source": "src/manager_mosaic/documents.py:cover_text_from_ingest_dir",
       "classification": "already-correct",
-      "rule": "Join first-page segment text from a doc_lineage ingest directory for as-of extraction.",
+      "rule": "Join segment text from pages up to `_COVER_PAGE_LIMIT` (currently 2) in a doc_lineage ingest directory for as-of extraction.",
       "issues": [
         265
       ],
@@ -1119,7 +1119,7 @@
     {
       "source": "src/manager_mosaic/documents.py:recover_cover_text",
       "classification": "already-correct",
-      "rule": "Run doc_lineage ingest on a PDF and return first-page text for as-of parsing, or None on failure.",
+      "rule": "Run doc_lineage ingest on a PDF and return cover text from pages up to `_COVER_PAGE_LIMIT` (currently 2) for as-of parsing, or None on failure.",
       "issues": [
         265
       ],

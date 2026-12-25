@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import tempfile
 from datetime import UTC, datetime
@@ -11,32 +12,56 @@ from pathlib import Path
 from typing import Any
 
 WORKER_VERSION = "3"
+COVER_DATE_RESOLVER_VERSION = "1"
+
+logger = logging.getLogger(__name__)
 
 _FILENAME_DATE = re.compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})|(?P<compact>\d{8})")
 _YEAR_FOLDER = re.compile(r"^(?P<year>\d{4})$")
+_ISO_DATE_RE = re.compile(r"^(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})$")
 _COVER_PAGE_LIMIT = 2
-_AS_OF_LABEL = r"(?i)\b(?:as\s+of|report\s+date|date\s+of\s+report)\s*[:\-]?\s*"
-_MONTH_NAME = (
-    r"January|February|March|April|May|June|July|August|September|October|November|December"
-    r"|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
-    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
-)
+_NO_TEXT_PREFIX = "no text segments recovered"
+_REPORT_DATE_LABELS = frozenset({"report date", "date of report"})
+_MONTH_LOOKUP: dict[str, int] = {
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
+    "may": 5,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
+}
+_MONTH_NAME = "|".join(sorted(_MONTH_LOOKUP, key=len, reverse=True))
+_AS_OF_LABEL = r"(?i)\b(?P<label>as\s+of|report\s+date|date\s+of\s+report)\s*[:\-]?\s*"
 _PRINTED_AS_OF_ISO = re.compile(_AS_OF_LABEL + r"(?P<iso>\d{4}-\d{2}-\d{2})\b")
 _PRINTED_AS_OF_NAMED = re.compile(
     _AS_OF_LABEL
     + r"(?:"
     + r"(?P<month>"
     + _MONTH_NAME
-    + r")\s+(?P<day>\d{1,2}),?\s+(?P<year>\d{4})"
+    + r")\.?\s+(?P<day>\d{1,2}),?\s+(?P<year>\d{4})\b"
     + r"|(?P<day2>\d{1,2})\s+(?P<month2>"
     + _MONTH_NAME
-    + r")\s+(?P<year2>\d{4})"
+    + r")\.?\s+(?P<year2>\d{4})\b"
     + r")"
 )
-_MONTH_LOOKUP: dict[str, int] = {}
-for _month_index in range(1, 13):
-    for _fmt in ("%B", "%b"):
-        _MONTH_LOOKUP[datetime(2000, _month_index, 1).strftime(_fmt).casefold()] = _month_index
 
 
 def find_pdfs(root: Path) -> list[Path]:
@@ -134,20 +159,44 @@ def _valid_calendar_date(year: int, month: int, day: int) -> str | None:
     return parsed.date().isoformat()
 
 
+def _parse_iso_date(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = _ISO_DATE_RE.fullmatch(value)
+    if match is None:
+        return None
+    return _valid_calendar_date(
+        int(match.group("y")),
+        int(match.group("m")),
+        int(match.group("d")),
+    )
+
+
 def _month_from_name(name: str) -> int | None:
-    return _MONTH_LOOKUP.get(name.casefold())
+    return _MONTH_LOOKUP.get(name.rstrip(".").casefold())
+
+
+def _normalize_date_label(label: str) -> str:
+    return re.sub(r"\s+", " ", label.strip()).casefold()
 
 
 def extract_printed_as_of(text: str) -> str | None:
     """Return an ISO calendar date from labeled as-of/report text, if unambiguous."""
     if not text.strip():
         return None
+    report_dates: set[str] = set()
+    as_of_dates: set[str] = set()
+
     for match in _PRINTED_AS_OF_ISO.finditer(text):
-        iso = match.group("iso")
-        year, month, day = (int(part) for part in iso.split("-"))
-        valid = _valid_calendar_date(year, month, day)
-        if valid is not None:
-            return valid
+        valid = _parse_iso_date(match.group("iso"))
+        if valid is None:
+            continue
+        label = _normalize_date_label(match.group("label"))
+        if label in _REPORT_DATE_LABELS:
+            report_dates.add(valid)
+        else:
+            as_of_dates.add(valid)
+
     for match in _PRINTED_AS_OF_NAMED.finditer(text):
         month_name = match.group("month") or match.group("month2")
         day_raw = match.group("day") or match.group("day2")
@@ -158,23 +207,44 @@ def extract_printed_as_of(text: str) -> str | None:
         if month_num is None:
             continue
         valid = _valid_calendar_date(int(year_raw), month_num, int(day_raw))
-        if valid is not None:
-            return valid
+        if valid is None:
+            continue
+        label = _normalize_date_label(match.group("label"))
+        if label in _REPORT_DATE_LABELS:
+            report_dates.add(valid)
+        else:
+            as_of_dates.add(valid)
+
+    if report_dates:
+        return next(iter(report_dates)) if len(report_dates) == 1 else None
+    if len(as_of_dates) == 1:
+        return next(iter(as_of_dates))
     return None
 
 
-def cover_text_from_ingest_dir(ingest_dir: Path) -> str:
-    """Join recovered text from the first pages produced by doc_lineage ingest."""
+def _read_cover_text_from_ingest_dir(
+    ingest_dir: Path,
+    *,
+    missing_is_error: bool,
+) -> tuple[str, bool]:
     segments_path = ingest_dir / "segments.json"
     if not segments_path.is_file():
-        return ""
+        if missing_is_error:
+            logger.warning("cover-text recovery produced no segments.json in %s", ingest_dir)
+            return "", False
+        return "", True
     try:
         payload = json.loads(segments_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return ""
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        logger.warning("failed to read cover segments from %s: %s", segments_path, exc)
+        return "", False
+    if not isinstance(payload, dict):
+        logger.warning("malformed cover segments payload in %s", segments_path)
+        return "", False
     segments = payload.get("segments")
     if not isinstance(segments, list):
-        return ""
+        logger.warning("malformed cover segments list in %s", segments_path)
+        return "", False
     parts: list[str] = []
     for segment in sorted(
         segments,
@@ -186,20 +256,27 @@ def cover_text_from_ingest_dir(ingest_dir: Path) -> str:
         if not isinstance(segment, dict):
             continue
         page = segment.get("page")
-        if isinstance(page, int) and page > _COVER_PAGE_LIMIT:
+        if isinstance(page, int) and not isinstance(page, bool) and page > _COVER_PAGE_LIMIT:
             continue
         text = segment.get("text")
         if isinstance(text, str) and text.strip():
             parts.append(text)
-    return "\n".join(parts)
+    return "\n".join(parts), True
 
 
-def recover_cover_text(pdf_path: Path) -> str | None:
-    """Recover first-page text from a PDF, or ``None`` when ingest fails."""
+def cover_text_from_ingest_dir(ingest_dir: Path) -> str:
+    """Join recovered text from pages up to ``_COVER_PAGE_LIMIT`` (currently 2)."""
+    text, _ = _read_cover_text_from_ingest_dir(ingest_dir, missing_is_error=False)
+    return text
+
+
+def _recover_cover_text_with_status(pdf_path: Path) -> tuple[str | None, bool]:
+    """Recover cover-page text (up to two pages) and report whether recovery succeeded."""
     try:
         from doc_lineage.ingest import ingest_document
-    except ImportError:
-        return None
+    except ImportError as exc:
+        logger.warning("cover-text recovery unavailable for %s: %s", pdf_path, exc)
+        return None, False
     with tempfile.TemporaryDirectory(prefix="mosaic-cover-text-") as tmp:
         ingest_dir = Path(tmp)
         try:
@@ -209,14 +286,71 @@ def recover_cover_text(pdf_path: Path) -> str | None:
                 allow_docling=False,
                 ocr_enabled=False,
             )
-        except ValueError:
-            return None
-        text = cover_text_from_ingest_dir(ingest_dir)
-        return text if text.strip() else None
+        except ValueError as exc:
+            if str(exc).startswith(_NO_TEXT_PREFIX):
+                return None, True
+            logger.warning("cover-text recovery failed for %s: %s", pdf_path, exc)
+            return None, False
+        except Exception as exc:
+            logger.warning("cover-text recovery failed for %s: %s", pdf_path, exc)
+            return None, False
+        text, ok = _read_cover_text_from_ingest_dir(ingest_dir, missing_is_error=True)
+        if not ok:
+            return None, False
+        return (text if text.strip() else None), True
 
 
-def resolve_as_of_for_document(path: Path, relative_path: Path) -> tuple[str, str]:
+def recover_cover_text(pdf_path: Path) -> str | None:
+    """Recover cover-page text (up to two pages) from a PDF, or ``None`` when unavailable."""
+    text, _ = _recover_cover_text_with_status(pdf_path)
+    return text
+
+
+def _cached_cover_date_entry(
+    cover_date_cache: dict[str, dict[str, Any]],
+    content_sha256: str,
+) -> tuple[bool, str | None]:
+    entry = cover_date_cache.get(content_sha256)
+    if not isinstance(entry, dict):
+        return False, None
+    if entry.get("resolver_version") != COVER_DATE_RESOLVER_VERSION:
+        return False, None
+    if "printed_as_of" not in entry:
+        return False, None
+    printed = entry["printed_as_of"]
+    if printed is None:
+        return True, None
+    valid = _parse_iso_date(printed)
+    if valid is None:
+        return False, None
+    return True, valid
+
+
+def resolve_as_of_for_document(
+    path: Path,
+    relative_path: Path,
+    *,
+    content_sha256: str | None = None,
+    cover_date_cache: dict[str, dict[str, Any]] | None = None,
+) -> tuple[str, str]:
     """Prefer a printed document date, else filename, year folder, then mtime."""
+    if cover_date_cache is not None and content_sha256 is not None:
+        hit, cached_printed = _cached_cover_date_entry(cover_date_cache, content_sha256)
+        if hit:
+            if cached_printed is not None:
+                return cached_printed, "document_text"
+            return resolve_as_of(path, relative_path)
+        cover_text, recovered = _recover_cover_text_with_status(path)
+        printed = extract_printed_as_of(cover_text) if cover_text is not None else None
+        if recovered:
+            cover_date_cache[content_sha256] = {
+                "resolver_version": COVER_DATE_RESOLVER_VERSION,
+                "printed_as_of": printed,
+            }
+        if printed is not None:
+            return printed, "document_text"
+        return resolve_as_of(path, relative_path)
+
     cover_text = recover_cover_text(path)
     if cover_text is not None:
         printed = extract_printed_as_of(cover_text)

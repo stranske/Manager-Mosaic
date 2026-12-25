@@ -92,11 +92,20 @@ def test_printed_document_date_overrides_cli_as_of(
     pdf_path.write_bytes(_text_pdf("Quarterly update. As of 2021-03-15."))
     out_dir = tmp_path / "doc"
 
+    dl_as_of_seen: list[str] = []
+    imi_version_dates_seen: list[str] = []
+
     def ok_dl(pdf: Path, stage: Path, *, entity_ref: str, as_of: str) -> None:
-        del pdf, entity_ref, as_of
+        del pdf, entity_ref
+        dl_as_of_seen.append(as_of)
+        assert as_of == "2021-03-15"
         _write_dl_facts(stage, ENTITY_REF)
 
     def empty_imi(argv: list[str]) -> int:
+        bundle = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
+        version_date = bundle["metadata"]["version_date"]
+        imi_version_dates_seen.append(version_date)
+        assert version_date == "2021-03-15"
         out = Path(argv[argv.index("--out") + 1])
         out.mkdir(parents=True, exist_ok=True)
         (out / "facts.json").write_text(json.dumps({"facts": []}), encoding="utf-8")
@@ -135,8 +144,13 @@ def test_printed_document_date_overrides_cli_as_of(
         as_of="2099-12-31",
         as_of_basis="filename",
     )
+    assert dl_as_of_seen == ["2021-03-15"]
+    assert imi_version_dates_seen == ["2021-03-15"]
     assert result["as_of"] == "2021-03-15"
     assert result["as_of_basis"] == "document_text"
+    persisted = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    assert persisted["as_of"] == "2021-03-15"
+    assert persisted["as_of_basis"] == "document_text"
 
 
 def test_no_text_layer_skips_producers(

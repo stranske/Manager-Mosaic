@@ -284,10 +284,6 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
             if re.search(r"_write_pins|without rollback", break_line, re.IGNORECASE):
                 return script_candidate
 
-    src_paths = [path for path in ordered_paths if path.startswith("src/")]
-    if src_paths:
-        return src_paths[0]
-
     github_workflow_paths = [path for path in ordered_paths if ".github/workflows/" in path]
     if github_workflow_paths:
         return github_workflow_paths[0]
