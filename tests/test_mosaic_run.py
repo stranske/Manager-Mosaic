@@ -222,6 +222,14 @@ def test_mosaic_run_fails_fast_with_install_hint_when_runner_deps_missing(
     assert "runner-requirements.txt" in captured.err
     assert "inv_man_intake" in captured.err
 
+    capsys.readouterr()
+    _patch_import_module(monkeypatch, blocked=frozenset({"deliverable_render.cli.render_html"}))
+    exit_code = main([str(manager_dir), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "runner-requirements.txt" in captured.err
+    assert "deliverable_render" in captured.err
+
 
 def test_empty_folder_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     empty = tmp_path / "empty"
