@@ -15,7 +15,6 @@ from jsonschema import Draft202012Validator, FormatChecker
 from manager_mosaic.importer import (
     TERMS,
     FactFileError,
-    _producer_latest_statements,
     import_runs,
     latest_statements,
     load_fact_file,
@@ -1088,6 +1087,8 @@ def test_additional_refusals_and_edge_cases(
     )
     combined = load_fact_file(run_tie_1) + load_fact_file(run_tie_2)
     grouped = latest_statements(combined)
+    from manager_mosaic.importer import _producer_latest_statements
+
     latest = grouped[(FUND_REF, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
     winner = max(_producer_latest_statements(latest), key=lambda stmt: stmt["document_id"])
     assert winner["document_id"] == max(f"document:{sha_1}", f"document:{sha_2}")
