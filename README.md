@@ -26,7 +26,7 @@ With runner dependencies installed, point `mosaic-run` at a folder of manager PD
 mosaic-run <manager_dir> --output <dir> [--fund-map <path>]
 ```
 
-Stdout is one JSON summary line (`documents`, `pages_written`, error counts, …); exit `0` when every fund and document succeeded, `1` when any fund or document error was recorded, or `2` when the folder is missing or has no PDFs.
+Stdout is one JSON summary line (`documents`, `pages_written`, error counts, …); exit `0` when every fund and document succeeded, `1` when any fund or document error was recorded, or `2` when the folder is missing, has no PDFs, or producer packages from `runner-requirements.txt` are not installed (stderr names that file).
 
 **Cross-document fee scan** — extract and count fee disagreements without importing or rendering:
 
@@ -34,7 +34,7 @@ Stdout is one JSON summary line (`documents`, `pages_written`, error counts, …
 mosaic-run <manager_dir> --scan [--tree] [--output <dir>]
 ```
 
-`--tree` treats each immediate subfolder as one manager (requires `--scan`). Stdout is one scan summary line; details land under the output directory (default `mosaic-scan-run`).
+`--tree` treats each immediate subfolder as one manager (requires `--scan`). Stdout is one scan summary line; details land under the output directory (default `mosaic-scan-run`). Exit `2` with the same `runner-requirements.txt` install hint when producer packages are missing.
 
 ## Import run folders
 
