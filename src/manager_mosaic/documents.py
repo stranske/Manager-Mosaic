@@ -202,6 +202,9 @@ def _is_standalone_as_of_match(text: str, match: re.Match[str]) -> bool:
             if len(prefix) >= 2 and prefix[-2] not in " \t\n\r":
                 return False
         elif last in _OPENING_BRACKET_CLOSERS:
+            before_open = prefix[:-1].rsplit("\n", 1)[-1].rsplit("\r", 1)[-1].strip(" \t")
+            if before_open and not label_starts_upper:
+                return False
             closer = _OPENING_BRACKET_CLOSERS[last]
         elif last not in _STANDALONE_AS_OF_PREFIX_CHARS:
             return False

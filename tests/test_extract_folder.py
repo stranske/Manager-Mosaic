@@ -259,6 +259,15 @@ def test_second_run_does_not_rerun_documents(
             None,
         ),
         (
+            "Total Firm AUM: $28.4 billion (as of December 31, 2024)",
+            None,
+        ),
+        (
+            "The Private Equity allocation is 17.1% (as of December 31, 2024)\ncompared to target.",
+            None,
+        ),
+        ("(as of February 26, 2025)", "2025-02-26"),
+        (
             "The fund (As of December 31, 2024) has $12.5 billion in commitments.",
             None,
         ),

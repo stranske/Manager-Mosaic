@@ -414,7 +414,9 @@ def test_mid_sentence_as_of_does_not_override_cli_as_of(
         }
         (output_dir / "segments.json").write_text(json.dumps(payload), encoding="utf-8")
 
-    ingest_mod.ingest_document = ingest_with_mid_sentence_as_of
+    monkeypatch.setattr(
+        ingest_mod, "ingest_document", ingest_with_mid_sentence_as_of, raising=False
+    )
     result = run_document(
         pdf_path,
         out_dir,
