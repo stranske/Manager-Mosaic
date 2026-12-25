@@ -111,6 +111,23 @@ def _stub_run_step(
     return _fake
 
 
+def _stub_run_step_capture(
+    rev_parse_result: str = OLD_COMMIT,
+) -> Callable[..., str]:
+    def _fake(
+        command: Sequence[str],
+        *,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+    ) -> str:
+        cmd = list(command)
+        if cmd == ["git", "rev-parse", "--verify", "HEAD"]:
+            return rev_parse_result
+        raise AssertionError(f"Unexpected _run_step_capture call: {cmd}")
+
+    return _fake
+
+
 def test_matching_facts_leaves_fixture_and_pins_unchanged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -136,6 +153,7 @@ def test_matching_facts_leaves_fixture_and_pins_unchanged(
             )
         ),
     )
+    monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(OLD_COMMIT))
 
     rc = refresh_script.main([])
     captured = capsys.readouterr()
@@ -170,6 +188,7 @@ def test_changed_facts_replaces_fixture_and_updates_commit_and_hash(
             )
         ),
     )
+    monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(NEW_COMMIT))
 
     rc = refresh_script.main(["--name", "demo", "--commit", NEW_COMMIT])
     captured = capsys.readouterr()
@@ -211,6 +230,7 @@ def test_failed_producer_leaves_fixture_and_pins_unchanged_and_returns_one(
         )
 
     monkeypatch.setattr(refresh_script, "_run_step", _stub_run_step(_fail_emit))
+    monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(OLD_COMMIT))
 
     rc = refresh_script.main([])
     captured = capsys.readouterr()
@@ -248,6 +268,7 @@ def test_missing_required_output_file_is_rejected(
             )
         ),
     )
+    monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(OLD_COMMIT))
 
     rc = refresh_script.main([])
     captured = capsys.readouterr()
@@ -281,6 +302,7 @@ def test_git_commands_strip_inherited_git_repo_env_vars(
             recorded=recorded,
         ),
     )
+    monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(OLD_COMMIT))
 
     rc = refresh_script.main([])
     assert rc == 0
@@ -369,7 +391,7 @@ def test_failed_pins_write_rolls_back_fixture_dir(
         monkeypatch.setattr(refresh_script, "UPSTREAM_DIR", upstream_dir)
         monkeypatch.setattr(refresh_script, "PINS_PATH", pins_path)
 
-        new_facts = {
+        new_facts_dict = {
             "alpha": '{"facts": [10]}\n',
             "beta": '{"facts": [20]}\n',
         }
@@ -379,9 +401,10 @@ def test_failed_pins_write_rolls_back_fixture_dir(
         def _emit_by_pin(out_dir: Path) -> None:
             pin_name = pins_data["pins"][call_idx["n"]]["name"]
             call_idx["n"] += 1
-            _stub_refresh_emit(new_facts[pin_name])(out_dir)
+            _stub_refresh_emit(new_facts_dict[pin_name])(out_dir)
 
         monkeypatch.setattr(refresh_script, "_run_step", _stub_run_step(_emit_by_pin))
+        monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(OLD_COMMIT))
     else:
         facts_text = '{"facts": [1]}\n'
         upstream_dir, pins_path, _ = _setup_workspace(tmp_path, monkeypatch, facts_text=facts_text)
@@ -390,12 +413,13 @@ def test_failed_pins_write_rolls_back_fixture_dir(
             shutil.rmtree(fixture_dir)
         fixture_before = _snapshot_dir(fixture_dir) if fixture_dir.exists() else {}
         pins_before = pins_path.read_bytes()
-        new_facts = '{"facts": [2]}\n'
+        new_facts_str = '{"facts": [2]}\n'
         monkeypatch.setattr(
             refresh_script,
             "_run_step",
-            _stub_run_step(_stub_refresh_emit(new_facts)),
+            _stub_run_step(_stub_refresh_emit(new_facts_str)),
         )
+        monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(OLD_COMMIT))
 
     monkeypatch.setattr(refresh_script, "_write_pins", _failing_write_pins)
 
@@ -407,13 +431,13 @@ def test_failed_pins_write_rolls_back_fixture_dir(
 
     if scenario == "multi_pin_second_pins_fails":
         assert captured.out.strip().startswith("updated alpha")
-        assert (upstream_dir / "alpha" / "facts.json").read_text(encoding="utf-8") == new_facts[
-            "alpha"
-        ]
+        assert (upstream_dir / "alpha" / "facts.json").read_text(
+            encoding="utf-8"
+        ) == new_facts_dict["alpha"]
         assert _snapshot_dir(upstream_dir / "beta") == snapshots["beta"]
         pins_after = json.loads(pins_path.read_text(encoding="utf-8"))
         assert pins_after["pins"][0]["facts_sha256"] == _sha256_bytes(
-            new_facts["alpha"].encode("utf-8")
+            new_facts_dict["alpha"].encode("utf-8")
         )
         assert pins_after["pins"][1]["facts_sha256"] == _sha256_bytes(b'{"facts": [2]}\n')
         assert pins_path.read_bytes() != pins_before
@@ -425,3 +449,79 @@ def test_failed_pins_write_rolls_back_fixture_dir(
         else:
             assert _snapshot_dir(fixture_dir) == fixture_before
         assert pins_path.read_bytes() == pins_before
+
+
+def test_commit_ref_is_resolved_to_sha(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    upstream_dir, pins_path, old_hash = _setup_workspace(tmp_path, monkeypatch)
+    new_facts = '{"facts": [2]}\n'
+    new_hash = _sha256_bytes(new_facts.encode("utf-8"))
+
+    resolved_sha = "2222222222222222222222222222222222222222"
+
+    monkeypatch.setattr(
+        refresh_script,
+        "_run_step",
+        _stub_run_step(
+            lambda out_dir: _write_run_tree(
+                out_dir,
+                facts_text=new_facts,
+                run_text='{"run": "updated"}\n',
+                manifest_text='{"manifest": "updated"}\n',
+                source_files={"updated.pdf": b"updated-pdf"},
+            )
+        ),
+    )
+    monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(resolved_sha))
+
+    rc = refresh_script.main(["--name", "demo", "--commit", "main"])
+    captured = capsys.readouterr()
+
+    assert rc == 0
+    assert captured.out.strip() == f"updated demo {old_hash} -> {new_hash}"
+    assert captured.err == ""
+
+    pins_after: dict[str, Any] = json.loads(pins_path.read_text(encoding="utf-8"))
+    assert pins_after["pins"][0]["commit"] == resolved_sha
+    assert len(pins_after["pins"][0]["commit"]) == 40
+    assert pins_after["pins"][0]["facts_sha256"] == new_hash
+
+
+def test_commit_ref_is_resolved_to_sha_unchanged_facts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    facts_text = '{"facts": [1]}\n'
+    upstream_dir, pins_path, _ = _setup_workspace(tmp_path, monkeypatch, facts_text=facts_text)
+
+    resolved_sha = "3333333333333333333333333333333333333333"
+
+    monkeypatch.setattr(
+        refresh_script,
+        "_run_step",
+        _stub_run_step(
+            lambda out_dir: _write_run_tree(
+                out_dir,
+                facts_text=facts_text,
+                run_text='{"run": "different-timestamp"}\n',
+                manifest_text='{"manifest": "different-timestamp"}\n',
+                source_files={"new.pdf": b"new-pdf"},
+            )
+        ),
+    )
+    monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(resolved_sha))
+
+    rc = refresh_script.main(["--name", "demo", "--commit", "v1.0.0"])
+    captured = capsys.readouterr()
+
+    assert rc == 0
+    assert captured.out.strip() == "unchanged demo"
+    assert captured.err == ""
+
+    pins_after: dict[str, Any] = json.loads(pins_path.read_text(encoding="utf-8"))
+    assert pins_after["pins"][0]["commit"] == resolved_sha
+    assert len(pins_after["pins"][0]["commit"]) == 40
