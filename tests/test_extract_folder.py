@@ -238,10 +238,49 @@ def test_second_run_does_not_rerun_documents(
             "As of December 31, 2024, the Private Equity allocation is 17.1%.",
             None,
         ),
+        (
+            "As of December 31, 2024 the Private Equity allocation is 17.1%.",
+            None,
+        ),
+        (
+            "The Private Equity allocation\nas of December 31, 2024 is 17.1%.",
+            None,
+        ),
+        (
+            "The Private Equity allocation\nas of December 31, 2024.",
+            None,
+        ),
+        (
+            "The Private Equity allocation (as of December 31, 2024) is 17.1%.",
+            None,
+        ),
+        (
+            "The Private Equity allocation is 17.1% (as of December 31, 2024).",
+            None,
+        ),
+        (
+            "The fund (As of December 31, 2024) has $12.5 billion in commitments.",
+            None,
+        ),
+        (
+            "BPEA IX (As of December 31, 2024), the Private Equity allocation is 17.1%.",
+            None,
+        ),
+        (
+            "The allocation [as of December 31, 2024] was 17.1%.",
+            None,
+        ),
+        (
+            "The fund (as of December 31, 2024 the allocation is 17.1%).",
+            None,
+        ),
         ("U.S. as of December 31, 2024", None),
         ("Allocation: as of December 31, 2024", None),
+        ("Allocation:\nas of December 31, 2024", None),
         ("Staff Recommendation | As of February 26, 2025", "2025-02-26"),
         ("BPEA IX (As of February 26, 2025)", "2025-02-26"),
+        ("BPEA IX (As of February 26, 2025) | Staff Recommendation", "2025-02-26"),
+        ("BPEA IX [As of February 26, 2025]", "2025-02-26"),
         ("BPEA IX — As of 2025-02-26", "2025-02-26"),
         ("BPEA IX - As of 2025-02-26", "2025-02-26"),
         ("- As of 2025-02-26", "2025-02-26"),
@@ -349,6 +388,75 @@ def test_bpea_staff_memo_ignores_mid_sentence_as_of_and_keeps_filename_date(
     assert [(stmt["as_of"], stmt["values"]) for stmt in imi_statements] == [
         ("2025-02-26", [0.0155])
     ]
+
+
+def test_bpea_staff_memo_invalidates_stale_v1_cover_date_cache(
+    producers_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del producers_installed
+    from manager_mosaic.documents import COVER_DATE_RESOLVER_VERSION
+
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26-bpea-ix.pdf")
+
+    out_dir = tmp_path / "out"
+    doc_dir = out_dir / "documents" / RI_SHA
+    doc_dir.mkdir(parents=True)
+    cache_path = out_dir / "documents" / ".mosaic-cover-date-cache.json"
+    cache_path.write_text(
+        json.dumps(
+            {
+                RI_SHA: {
+                    "resolver_version": "1",
+                    "printed_as_of": "2024-12-31",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    _stub_worker_result(
+        doc_dir,
+        sha256=RI_SHA,
+        entity_ref="fund:manager",
+        as_of="2024-12-31",
+        as_of_basis="document_text",
+    )
+
+    seen_args: list[tuple[str, str]] = []
+
+    def fake_run_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del timeout_seconds
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        seen_args.append((as_of, as_of_basis))
+        _stub_worker_result(
+            doc_dir,
+            sha256=RI_SHA,
+            entity_ref="fund:manager",
+            as_of=as_of,
+            as_of_basis=as_of_basis,
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    extract_folder(manager_dir, out_dir)
+
+    assert seen_args == [("2025-02-26", "filename")]
+    refreshed_cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert refreshed_cache[RI_SHA] == {
+        "resolver_version": COVER_DATE_RESOLVER_VERSION,
+        "printed_as_of": None,
+    }
+    records = json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    assert records[0]["as_of"] == "2025-02-26"
+    assert records[0]["as_of_basis"] == "filename"
 
 
 def test_printed_document_date_beats_mtime_and_folder(

@@ -358,3 +358,77 @@ def test_non_fee_fact_entity_ref_mismatch_is_reported(
     dl = result["producers"]["dl"]
     assert dl["status"] == "entity_ref_mismatch"
     assert dl["fact_count"] == 1
+
+
+def test_mid_sentence_as_of_does_not_override_cli_as_of(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.test_extract_folder import _text_pdf
+
+    pdf_path = tmp_path / "memo-2025-02-26-bpea-ix.pdf"
+    pdf_path.write_bytes(
+        _text_pdf("ERSRI: The Private Equity allocation as of December 31, 2024, is 17.1%.")
+    )
+    out_dir = tmp_path / "doc"
+
+    dl_as_of_seen: list[str] = []
+    imi_version_dates_seen: list[str] = []
+
+    def ok_dl(pdf: Path, stage: Path, *, entity_ref: str, as_of: str) -> None:
+        del pdf, entity_ref
+        dl_as_of_seen.append(as_of)
+        _write_dl_facts(stage, ENTITY_REF)
+
+    def empty_imi(argv: list[str]) -> int:
+        bundle = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
+        imi_version_dates_seen.append(bundle["metadata"]["version_date"])
+        out = Path(argv[argv.index("--out") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "facts.json").write_text(json.dumps({"facts": []}), encoding="utf-8")
+        return 0
+
+    _install_producer_stubs(monkeypatch, emit_reference_run=ok_dl, imi_main=empty_imi)
+    ingest_mod = sys.modules["doc_lineage.ingest"]
+
+    def ingest_with_mid_sentence_as_of(
+        pdf_path: Path,
+        *,
+        output_dir: Path,
+        allow_docling: bool,
+        ocr_enabled: bool,
+    ) -> None:
+        del pdf_path, allow_docling, ocr_enabled
+        output_dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "segments": [
+                {
+                    "page": 1,
+                    "order": 1,
+                    "text": (
+                        "Staff Recommendation: BPEA Private Equity Fund IX | February 2025\n"
+                        "ERSRI: The Private Equity allocation as of December 31, 2024, is 17.1%."
+                    ),
+                }
+            ]
+        }
+        (output_dir / "segments.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    ingest_mod.ingest_document = ingest_with_mid_sentence_as_of
+    result = run_document(
+        pdf_path,
+        out_dir,
+        entity_ref=ENTITY_REF,
+        fund_name="Fund",
+        manager_name="Mgr",
+        as_of="2025-02-26",
+        as_of_basis="filename",
+    )
+
+    assert dl_as_of_seen == ["2025-02-26"]
+    assert imi_version_dates_seen == ["2025-02-26"]
+    assert result["as_of"] == "2025-02-26"
+    assert result["as_of_basis"] == "filename"
+    persisted = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    assert persisted["as_of"] == "2025-02-26"
+    assert persisted["as_of_basis"] == "filename"

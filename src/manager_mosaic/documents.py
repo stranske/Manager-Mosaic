@@ -23,7 +23,9 @@ _COVER_PAGE_LIMIT = 2
 _NO_TEXT_PREFIX = "no text segments recovered"
 _REPORT_DATE_LABELS = frozenset({"report date", "date of report"})
 _STANDALONE_AS_OF_PREFIX_CHARS = frozenset("\n\r.!?|([–—•\u2022\uf0b7")
+_OPENING_BRACKET_CLOSERS: dict[str, str] = {"(": ")", "[": "]"}
 _TRAILING_CLAUSE_COMMA_RE = re.compile(r"^\s*,\s*\S")
+_TRAILING_PROSE_WORDS_RE = re.compile(r"^[ \t]+[a-z][a-z']*\s+\S")
 _MONTH_LOOKUP: dict[str, int] = {
     "jan": 1,
     "january": 1,
@@ -184,18 +186,44 @@ def _normalize_date_label(label: str) -> str:
 
 def _is_standalone_as_of_match(text: str, match: re.Match[str]) -> bool:
     """Return True when an ``as of`` date appears in a standalone/header position, not mid-sentence prose."""
+    label_starts_upper = match.group("label")[:1].isupper()
     prefix = text[: match.start()].rstrip(" \t")
+    closer: str | None = None
     if prefix:
         last = prefix[-1]
-        if last == ".":
-            if not match.group("label")[:1].isupper():
+        if last in "\n\r":
+            prev_line = prefix.rstrip(" \t\r\n")
+            if prev_line and not label_starts_upper and prev_line[-1] not in ".!?":
+                return False
+        elif last == ".":
+            if not label_starts_upper:
                 return False
         elif last == "-":
             if len(prefix) >= 2 and prefix[-2] not in " \t\n\r":
                 return False
+        elif last in _OPENING_BRACKET_CLOSERS:
+            closer = _OPENING_BRACKET_CLOSERS[last]
         elif last not in _STANDALONE_AS_OF_PREFIX_CHARS:
             return False
-    return _TRAILING_CLAUSE_COMMA_RE.match(text[match.end() :]) is None
+
+    suffix = text[match.end() :]
+    if _TRAILING_CLAUSE_COMMA_RE.match(suffix) is not None:
+        return False
+
+    line_suffix = suffix.split("\n", 1)[0].split("\r", 1)[0]
+    if closer is not None:
+        stripped = line_suffix.lstrip(" \t")
+        if stripped.startswith(closer):
+            close_idx = len(line_suffix) - len(stripped) + 1
+            after_close = suffix[close_idx:]
+            if _TRAILING_CLAUSE_COMMA_RE.match(after_close) is not None:
+                return False
+            after_close_line = after_close.split("\n", 1)[0].split("\r", 1)[0].strip(" \t")
+            return not (
+                after_close_line and (not label_starts_upper or after_close_line[0].islower())
+            )
+
+    return _TRAILING_PROSE_WORDS_RE.match(line_suffix) is None
 
 
 def extract_printed_as_of(text: str) -> str | None:
