@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import shutil
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
+import manager_mosaic.run as run_module
 from manager_mosaic.run import main
+
+_RUNNER_MODULES = frozenset(module for _, module in run_module._RUNNER_IMPORTS)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = REPO_ROOT / "tests" / "fixtures" / "upstream"
@@ -165,6 +170,65 @@ def test_importer_failure_for_one_fund_does_not_stop_the_next(
     assert "schema_version" in alpha["error"]["message"]
     run_summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
     assert [error["fund"] for error in run_summary["fund_errors"]] == ["Alpha Fund"]
+
+
+def _patch_import_module(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    blocked: frozenset[str],
+) -> None:
+    stub = ModuleType("producer_stub")
+    original = importlib.import_module
+
+    def import_module(name: str, package: str | None = None) -> ModuleType:
+        del package
+        if name in blocked:
+            raise ImportError(f"simulated missing {name}")
+        if name in _RUNNER_MODULES:
+            return stub
+        return original(name)
+
+    monkeypatch.setattr(importlib, "import_module", import_module)
+
+
+def test_mosaic_run_fails_fast_with_install_hint_when_runner_deps_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    contract = (REPO_ROOT / "docs" / "PRODUCT_CONTRACT.md").read_text(encoding="utf-8")
+    for doc, label in ((readme, "README.md"), (contract, "docs/PRODUCT_CONTRACT.md")):
+        assert "mosaic-run" in doc, label
+        assert "runner-requirements.txt" in doc, label
+
+    manager_dir = tmp_path / "manager"
+    manager_dir.mkdir()
+    (manager_dir / "memo.pdf").write_bytes(_text_pdf("Management fee 1.75% per annum."))
+    out_dir = tmp_path / "run"
+
+    _patch_import_module(monkeypatch, blocked=frozenset({"doc_lineage.ingest"}))
+    exit_code = main([str(manager_dir), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "runner-requirements.txt" in captured.err
+    assert "doc_lineage" in captured.err
+
+    capsys.readouterr()
+    _patch_import_module(monkeypatch, blocked=frozenset({"inv_man_intake.cli.ingest"}))
+    exit_code = main([str(manager_dir), "--scan"])
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "runner-requirements.txt" in captured.err
+    assert "inv_man_intake" in captured.err
+
+    capsys.readouterr()
+    _patch_import_module(monkeypatch, blocked=frozenset({"deliverable_render.cli.render_html"}))
+    exit_code = main([str(manager_dir), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "runner-requirements.txt" in captured.err
+    assert "deliverable_render" in captured.err
 
 
 def test_empty_folder_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1231,7 +1231,7 @@
     {
       "source": "src/manager_mosaic/run.py:main",
       "classification": "already-correct",
-      "rule": "CLI entry point for mosaic-run; one JSON summary line on stdout; exit 0, 1 on any fund error, 2 when no PDFs were found.",
+      "rule": "CLI entry point for mosaic-run; preflight exits 2 with runner-requirements.txt install hint when producer packages are missing; one JSON summary line on stdout; exit 0, 1 on any fund error, 2 when no PDFs were found.",
       "issues": [
         215
       ],
@@ -1242,7 +1242,7 @@
       "contracts": [
         "docs/PRODUCT_CONTRACT.md"
       ],
-      "probe_name": "test_empty_folder_exits_2"
+      "probe_name": "test_mosaic_run_fails_fast_with_install_hint_when_runner_deps_missing"
     },
     {
       "source": "src/manager_mosaic/run.py:run_scan",

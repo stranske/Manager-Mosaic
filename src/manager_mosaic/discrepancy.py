@@ -13,7 +13,7 @@ from typing import Literal
 from manager_mosaic.fact_keys import UnregisteredFactKeyError, validate_fact_keys
 from manager_mosaic.model import FactBasis as FactBasis
 from manager_mosaic.model import FactRecord as FactRecord
-from manager_mosaic.periods import period_chronology_key
+from manager_mosaic.periods import _parse_quarter_period
 
 PeriodGroupKey = tuple[Literal["quarter"], int, int] | tuple[Literal["raw"], str]
 
@@ -27,6 +27,7 @@ class DiscrepancyRecord:
     values: tuple[float, ...]
     evidence_ids: tuple[str, ...]
     kind: Literal["numeric_delta"]
+    unit: str | None = None
     contributing_facts: tuple[FactRecord, ...] = ()
 
     @property
@@ -45,9 +46,16 @@ class DiscrepancyRecord:
         return tuple((fact.value, fact.evidence_id, fact.basis) for fact in self.contributing_facts)
 
 
-def _discrepancy_id(fact_key: str, entity_ref: str, period: PeriodGroupKey) -> str:
-    """Return an injective ID for the canonical (fact_key, entity_ref, period) tuple."""
-    return json.dumps([fact_key, entity_ref, period], separators=(",", ":"))
+def _discrepancy_id(
+    fact_key: str,
+    entity_ref: str,
+    period: PeriodGroupKey,
+    unit: str | None = None,
+) -> str:
+    """Return an injective ID for the canonical join coordinates."""
+    if unit is None:
+        return json.dumps([fact_key, entity_ref, period], separators=(",", ":"))
+    return json.dumps([fact_key, entity_ref, period, unit], separators=(",", ":"))
 
 
 def _relative_spread_percent_exact(values: Sequence[float]) -> Fraction | None:
@@ -80,10 +88,10 @@ def _relative_spread_percent(values: Sequence[float]) -> float:
 
 def _period_group_key(period: str) -> PeriodGroupKey:
     """Return a normalized quarter key, preserving exact grouping otherwise."""
-    try:
-        year, quarter, _ = period_chronology_key(period)
-    except ValueError:
+    parsed_quarter = _parse_quarter_period(period)
+    if parsed_quarter is None:
         return ("raw", period)
+    year, quarter = parsed_quarter
     return ("quarter", year, quarter)
 
 
@@ -114,10 +122,15 @@ def detect_numeric_discrepancies(
         if violations:
             raise UnregisteredFactKeyError(violations)
 
-    grouped: dict[tuple[str, str, PeriodGroupKey], list[FactRecord]] = defaultdict(list)
-    representative_periods: dict[tuple[str, str, PeriodGroupKey], str] = {}
+    grouped: dict[tuple[str, str, PeriodGroupKey, str | None], list[FactRecord]] = defaultdict(list)
+    representative_periods: dict[tuple[str, str, PeriodGroupKey, str | None], str] = {}
     for fact in facts:
-        group_key = (fact.fact_key, fact.entity_ref, _period_group_key(fact.period))
+        group_key = (
+            fact.fact_key,
+            fact.entity_ref,
+            _period_group_key(fact.period),
+            fact.unit,
+        )
         grouped[group_key].append(fact)
         # The label is presentation only; choose it independently of input order.
         representative_periods[group_key] = min(
@@ -125,8 +138,16 @@ def detect_numeric_discrepancies(
         )
 
     discrepancies: list[DiscrepancyRecord] = []
-    for group_key, group in sorted(grouped.items()):
-        fact_key, entity_ref, _ = group_key
+    for group_key, group in sorted(
+        grouped.items(),
+        key=lambda item: (
+            item[0][0],
+            item[0][1],
+            item[0][2],
+            (1, item[0][3]) if item[0][3] is not None else (0, ""),
+        ),
+    ):
+        fact_key, entity_ref, period_key, unit = group_key
         period = representative_periods[group_key]
         if len(group) < 2:
             continue
@@ -137,13 +158,14 @@ def detect_numeric_discrepancies(
         evidence_ids = tuple(fact.evidence_id for fact in group)
         discrepancies.append(
             DiscrepancyRecord(
-                discrepancy_id=_discrepancy_id(fact_key, entity_ref, group_key[2]),
+                discrepancy_id=_discrepancy_id(fact_key, entity_ref, period_key, unit),
                 fact_key=fact_key,
                 entity_ref=entity_ref,
                 period=period,
                 values=values,
                 evidence_ids=evidence_ids,
                 kind="numeric_delta",
+                unit=unit,
                 contributing_facts=tuple(group),
             )
         )

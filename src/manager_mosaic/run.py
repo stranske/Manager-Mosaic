@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from manager_mosaic import scan
-from manager_mosaic.documents import fund_slug, load_fund_map, resolve_fund, sha256_file
+from manager_mosaic.documents import find_pdfs, fund_slug, load_fund_map, resolve_fund, sha256_file
 from manager_mosaic.extract_folder import (
     _is_legacy_documents_dir,
     _is_legacy_documents_manifest,
@@ -26,6 +27,48 @@ _PRODUCER_DIRS = ("dl", "imi")
 _FUNDS_DIR = "funds"
 _EXTRACTION_FAILURES = {"error", "worker_crash", "timeout"}
 _DEFAULT_SCAN_OUTPUT = Path("mosaic-scan-run")
+_RUNNER_REQUIREMENTS = "runner-requirements.txt"
+_RUNNER_IMPORTS: tuple[tuple[str, str], ...] = (
+    ("doc_lineage", "doc_lineage.ingest"),
+    ("doc_lineage", "doc_lineage.emit.reference_run"),
+    ("inv_man_intake", "inv_man_intake.cli.ingest"),
+    ("deliverable_render", "deliverable_render.cli.render_html"),
+)
+
+
+def _missing_runner_packages() -> list[str]:
+    """Return upstream producer package names that are not importable."""
+    missing: list[str] = []
+    seen: set[str] = set()
+    for package, module in _RUNNER_IMPORTS:
+        try:
+            importlib.import_module(module)
+        except ImportError:
+            if package not in seen:
+                missing.append(package)
+                seen.add(package)
+    return missing
+
+
+def _runner_preflight_message() -> str | None:
+    """Actionable stderr text when runner producer packages are missing."""
+    missing = _missing_runner_packages()
+    if not missing:
+        return None
+    names = ", ".join(missing)
+    return (
+        f"error: mosaic-run requires {names}; "
+        f"install producer packages with: pip install -r {_RUNNER_REQUIREMENTS}"
+    )
+
+
+def _would_extract_pdfs(manager_dir: Path, *, tree: bool) -> bool:
+    """Return whether ``mosaic-run`` would launch per-PDF workers for this folder."""
+    if tree:
+        return any(sub.is_dir() and find_pdfs(sub) for sub in sorted(manager_dir.iterdir()))
+    return bool(find_pdfs(manager_dir))
+
+
 _SCAN_OUTPUT_MARKER = ".mosaic-scan-output"
 _EXTRACT_OUTPUT_MARKER = ".mosaic-extract-output"
 _SCAN_ROOT_MANIFEST = ".mosaic-scan-outputs.json"
@@ -673,6 +716,7 @@ def run_scan(
         raise _NoPdfsFoundError(f"no PDF files under {target_path}")
 
     documents = [merged_docs[key] for key in sorted(merged_docs)]
+    readable_documents = sum(1 for doc in documents if doc.get("status") == "ok")
     output_path.mkdir(parents=True, exist_ok=True)
     if mark_output:
         _write_scan_marker(output_path)
@@ -708,6 +752,8 @@ def run_scan(
         "errors": errors,
         "detail_path": detail_path,
         "errors_path": errors_path,
+        "readable_documents": readable_documents,
+        "documents_discovered": len(documents),
     }
 
 
@@ -759,6 +805,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: invalid fund map: {exc}", file=sys.stderr)
         return 2
 
+    if _would_extract_pdfs(manager_dir, tree=bool(args.scan and args.tree)) and (
+        preflight := _runner_preflight_message()
+    ):
+        print(preflight, file=sys.stderr)
+        return 2
+
     if args.scan:
         output_dir = args.output if args.output is not None else _DEFAULT_SCAN_OUTPUT
         try:
@@ -784,6 +836,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"fund map: {args.fund_map}", file=sys.stderr)
         print(f"errors: {len(result['errors'])}", file=sys.stderr)
         print(f"detail: {result['detail_path']}", file=sys.stderr)
+        if result["readable_documents"] == 0:
+            discovered = result["documents_discovered"]
+            print(
+                f"error: no PDFs could be read (0 of {discovered} discovered)",
+                file=sys.stderr,
+            )
+            return 1
         return 0
 
     if args.output is None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -300,3 +301,127 @@ def test_git_commands_strip_inherited_git_repo_env_vars(
     assert emit_calls[0] is not None
     for var in refresh_script.GIT_REPO_ENV_VARS:
         assert var not in emit_calls[0]
+
+
+def _stub_refresh_emit(new_facts: str) -> Callable[[Path], None]:
+    return lambda out_dir: _write_run_tree(
+        out_dir,
+        facts_text=new_facts,
+        run_text='{"run": "updated"}\n',
+        manifest_text='{"manifest": "updated"}\n',
+        source_files={"updated.pdf": b"updated-pdf"},
+    )
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "pins_oserror_existing_fixture",
+        "pins_oserror_missing_fixture_dir",
+        "multi_pin_second_pins_fails",
+    ],
+)
+def test_failed_pins_write_rolls_back_fixture_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scenario: str,
+) -> None:
+    write_attempts = 0
+    real_write_pins = refresh_script._write_pins
+
+    def _failing_write_pins(pins_path: Path, data: dict[str, Any]) -> None:
+        nonlocal write_attempts
+        write_attempts += 1
+        if scenario == "multi_pin_second_pins_fails":
+            if write_attempts >= 2:
+                raise OSError("disk full")
+            real_write_pins(pins_path, data)
+            return
+        raise OSError("permission denied")
+
+    if scenario == "multi_pin_second_pins_fails":
+        upstream_dir = tmp_path / "upstream"
+        upstream_dir.mkdir()
+        pins_data: dict[str, Any] = {"pins": []}
+        snapshots: dict[str, dict[str, bytes | None]] = {}
+
+        for name, old_facts in (("alpha", '{"facts": [1]}\n'), ("beta", '{"facts": [2]}\n')):
+            fixture_dir = upstream_dir / name
+            _write_run_tree(fixture_dir, facts_text=old_facts)
+            snapshots[name] = _snapshot_dir(fixture_dir)
+            pins_data["pins"].append(
+                {
+                    "command": ["bash", "scripts/emit_reference_run.sh", "{output}"],
+                    "commit": OLD_COMMIT,
+                    "extras": [],
+                    "facts_sha256": _sha256_bytes(old_facts.encode("utf-8")),
+                    "name": name,
+                    "repo": f"example/{name.title()}",
+                }
+            )
+
+        pins_path = upstream_dir / "PINS.json"
+        pins_path.write_text(
+            json.dumps(pins_data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        pins_before = pins_path.read_bytes()
+        monkeypatch.setattr(refresh_script, "UPSTREAM_DIR", upstream_dir)
+        monkeypatch.setattr(refresh_script, "PINS_PATH", pins_path)
+
+        new_facts = {
+            "alpha": '{"facts": [10]}\n',
+            "beta": '{"facts": [20]}\n',
+        }
+
+        call_idx = {"n": 0}
+
+        def _emit_by_pin(out_dir: Path) -> None:
+            pin_name = pins_data["pins"][call_idx["n"]]["name"]
+            call_idx["n"] += 1
+            _stub_refresh_emit(new_facts[pin_name])(out_dir)
+
+        monkeypatch.setattr(refresh_script, "_run_step", _stub_run_step(_emit_by_pin))
+    else:
+        facts_text = '{"facts": [1]}\n'
+        upstream_dir, pins_path, _ = _setup_workspace(tmp_path, monkeypatch, facts_text=facts_text)
+        fixture_dir = upstream_dir / "demo"
+        if scenario == "pins_oserror_missing_fixture_dir":
+            shutil.rmtree(fixture_dir)
+        fixture_before = _snapshot_dir(fixture_dir) if fixture_dir.exists() else {}
+        pins_before = pins_path.read_bytes()
+        new_facts = '{"facts": [2]}\n'
+        monkeypatch.setattr(
+            refresh_script,
+            "_run_step",
+            _stub_run_step(_stub_refresh_emit(new_facts)),
+        )
+
+    monkeypatch.setattr(refresh_script, "_write_pins", _failing_write_pins)
+
+    rc = refresh_script.main([])
+    captured = capsys.readouterr()
+
+    assert rc == 1
+    assert "error: failed to write upstream fixtures:" in captured.err
+
+    if scenario == "multi_pin_second_pins_fails":
+        assert captured.out.strip().startswith("updated alpha")
+        assert (upstream_dir / "alpha" / "facts.json").read_text(encoding="utf-8") == new_facts[
+            "alpha"
+        ]
+        assert _snapshot_dir(upstream_dir / "beta") == snapshots["beta"]
+        pins_after = json.loads(pins_path.read_text(encoding="utf-8"))
+        assert pins_after["pins"][0]["facts_sha256"] == _sha256_bytes(
+            new_facts["alpha"].encode("utf-8")
+        )
+        assert pins_after["pins"][1]["facts_sha256"] == _sha256_bytes(b'{"facts": [2]}\n')
+        assert pins_path.read_bytes() != pins_before
+    else:
+        assert captured.out == ""
+        fixture_dir = upstream_dir / "demo"
+        if scenario == "pins_oserror_missing_fixture_dir":
+            assert not fixture_dir.exists()
+        else:
+            assert _snapshot_dir(fixture_dir) == fixture_before
+        assert pins_path.read_bytes() == pins_before
