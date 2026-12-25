@@ -525,3 +525,180 @@ def test_commit_ref_is_resolved_to_sha_unchanged_facts(
     pins_after: dict[str, Any] = json.loads(pins_path.read_text(encoding="utf-8"))
     assert pins_after["pins"][0]["commit"] == resolved_sha
     assert len(pins_after["pins"][0]["commit"]) == 40
+
+
+# Tests for commit-resolution failures and SHA rejection (per code review)
+
+
+def test_run_step_capture_success_returns_stdout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that _run_step_capture returns stdout on success."""
+    result = refresh_script._run_step_capture(
+        ["echo", "hello"],
+        cwd=tmp_path,
+    )
+    assert result == "hello"
+
+
+def test_run_step_capture_raises_step_error_on_oserror(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that _run_step_capture converts OSError to StepError."""
+    import subprocess
+
+    def _mock_run(
+        command: list[str],
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+        capture_output: bool = True,
+        text: bool = True,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        raise OSError("File not found")
+
+    monkeypatch.setattr(subprocess, "run", _mock_run)
+
+    with pytest.raises(refresh_script.StepError) as exc_info:
+        refresh_script._run_step_capture(["nonexistent", "command"], cwd=tmp_path)
+
+    assert exc_info.value.command == ["nonexistent", "command"]
+    assert "File not found" in exc_info.value.output
+
+
+def test_run_step_capture_raises_step_error_on_nonzero_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that _run_step_capture converts nonzero exit to StepError."""
+    import subprocess
+
+    def _mock_run(
+        command: list[str],
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+        capture_output: bool = True,
+        text: bool = True,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        raise subprocess.CalledProcessError(1, command, output="stderr output\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _mock_run)
+
+    with pytest.raises(refresh_script.StepError) as exc_info:
+        refresh_script._run_step_capture(["false"], cwd=tmp_path)
+
+    assert exc_info.value.command == ["false"]
+    assert "stderr output" in exc_info.value.output
+
+
+def test_run_step_capture_raises_step_error_on_nonzero_exit_empty_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that _run_step_capture handles empty stdout/stderr on nonzero exit."""
+    import subprocess
+
+    def _mock_run(
+        command: list[str],
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+        capture_output: bool = True,
+        text: bool = True,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        raise subprocess.CalledProcessError(127, command, output="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _mock_run)
+
+    with pytest.raises(refresh_script.StepError) as exc_info:
+        refresh_script._run_step_capture(["nonexistent"], cwd=tmp_path)
+
+    assert exc_info.value.command == ["nonexistent"]
+    assert "exited with status 127" in exc_info.value.output
+
+
+@pytest.mark.parametrize(
+    "invalid_sha",
+    [
+        "",
+        "main",
+        "abc",
+        "abc123",
+        "111111111111111111111111111111111111111",  # 39 chars
+        "11111111111111111111111111111111111111111",  # 41 chars
+        "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG",  # invalid hex chars
+    ],
+)
+def test_invalid_resolved_sha_is_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    invalid_sha: str,
+) -> None:
+    """Test that invalid resolved SHAs (empty, non-hex, wrong length) are rejected."""
+    facts_text = '{"facts": [1]}\n'
+    upstream_dir, pins_path, _ = _setup_workspace(tmp_path, monkeypatch, facts_text=facts_text)
+    fixture_dir = upstream_dir / "demo"
+    fixture_before = _snapshot_dir(fixture_dir)
+    upstream_before = _snapshot_dir(upstream_dir)
+    pins_before = pins_path.read_bytes()
+
+    monkeypatch.setattr(
+        refresh_script,
+        "_run_step",
+        _stub_run_step(
+            lambda out_dir: _write_run_tree(out_dir, facts_text=facts_text),
+        ),
+    )
+    monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture(invalid_sha))
+
+    rc = refresh_script.main([])
+    captured = capsys.readouterr()
+
+    assert rc == 1
+    assert captured.out == ""
+    assert "failed command: git rev-parse --verify HEAD" in captured.err
+    if invalid_sha:
+        assert invalid_sha in captured.err
+    assert "not a valid 40-character SHA" in captured.err
+    assert _snapshot_dir(fixture_dir) == fixture_before
+    assert _snapshot_dir(upstream_dir) == upstream_before
+    assert pins_path.read_bytes() == pins_before
+
+
+def test_invalid_resolved_sha_with_commit_override_is_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Test that invalid resolved SHA is rejected even with --commit override."""
+    facts_text = '{"facts": [1]}\n'
+    upstream_dir, pins_path, _ = _setup_workspace(tmp_path, monkeypatch, facts_text=facts_text)
+    fixture_dir = upstream_dir / "demo"
+    fixture_before = _snapshot_dir(fixture_dir)
+    upstream_before = _snapshot_dir(upstream_dir)
+    pins_before = pins_path.read_bytes()
+
+    monkeypatch.setattr(
+        refresh_script,
+        "_run_step",
+        _stub_run_step(
+            lambda out_dir: _write_run_tree(out_dir, facts_text=facts_text),
+        ),
+    )
+    monkeypatch.setattr(refresh_script, "_run_step_capture", _stub_run_step_capture("not-a-sha"))
+
+    rc = refresh_script.main(["--name", "demo", "--commit", "main"])
+    captured = capsys.readouterr()
+
+    assert rc == 1
+    assert captured.out == ""
+    assert "failed command: git rev-parse --verify HEAD" in captured.err
+    assert "not-a-sha" in captured.err
+    assert "not a valid 40-character SHA" in captured.err
+    assert _snapshot_dir(fixture_dir) == fixture_before
+    assert _snapshot_dir(upstream_dir) == upstream_before
+    assert pins_path.read_bytes() == pins_before
