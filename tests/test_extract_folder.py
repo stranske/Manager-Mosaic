@@ -11,7 +11,12 @@ from pathlib import Path
 import pytest
 
 from manager_mosaic import extract_folder as extract_folder_module
-from manager_mosaic.documents import WORKER_VERSION, find_pdfs, resolve_as_of
+from manager_mosaic.documents import (
+    WORKER_VERSION,
+    find_pdfs,
+    resolve_as_of,
+    sha256_file,
+)
 from manager_mosaic.extract_folder import extract_folder, main
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +27,45 @@ NJ_PDF = UPSTREAM / "inv-man-intake-real-documents" / "source" / "nj-doi-2025-01
 RI_SHA = "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
 NJ_SHA = "7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
 ENTITY_REF = "fund:bpea_private_equity_fund_ix"
+
+
+def _text_pdf(text: str) -> bytes:
+    return _multipage_text_pdf([text])
+
+
+def _multipage_text_pdf(pages: list[str]) -> bytes:
+    page_count = len(pages)
+    font_obj_num = 3 + 2 * page_count
+    kid_refs = " ".join(f"{3 + 2 * idx} 0 R" for idx in range(page_count))
+    objects: list[bytes] = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        f"<</Type/Pages/Kids[{kid_refs}]/Count {page_count}>>".encode(),
+    ]
+    for idx, text in enumerate(pages):
+        content_obj_num = 4 + 2 * idx
+        stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("latin-1")
+        objects.append(
+            f"<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R"
+            f"/Resources<</Font<</F1 {font_obj_num} 0 R>>>>/Contents {content_obj_num} 0 R>>".encode()
+        )
+        objects.append(
+            b"<</Length " + str(len(stream)).encode() + b">>stream\n" + stream + b"\nendstream"
+        )
+    objects.append(b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+    body = b"%PDF-1.4\n"
+    offsets = []
+    for number, obj in enumerate(objects, start=1):
+        offsets.append(len(body))
+        body += f"{number} 0 obj".encode() + obj + b"endobj\n"
+    xref_at = len(body)
+    body += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        body += f"{offset:010d} 00000 n \n".encode()
+    body += (
+        f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{xref_at}\n%%EOF\n".encode()
+    )
+    return body
+
 
 EMPTY_PDF = b"""%PDF-1.4
 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
@@ -162,6 +206,97 @@ def test_second_run_does_not_rerun_documents(
     assert first_mtime == second_mtime
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Quarterly letter. As of 2021-03-15.", "2021-03-15"),
+        ("Report Date: March 15, 2021", "2021-03-15"),
+        ("As of 15 March 2021 summary", "2021-03-15"),
+        ("As of 30 Sept 2021", "2021-09-30"),
+        ("Report Date: Sept 30, 2021", "2021-09-30"),
+        ("Report Date: Sept. 30, 2021", "2021-09-30"),
+        ("Report Date: March 15, 2021\nPerformance as of 2020-12-31", "2021-03-15"),
+        ("Performance as of 2020-12-31\nDate of Report: March 15, 2021", "2021-03-15"),
+        ("Report Date: 2021-03-15\nDate of Report: March 15, 2021", "2021-03-15"),
+        ("As of March 15, 2021\nPerformance as of 2020-12-31", None),
+        ("Report Date: March 15, 2021\nDate of Report: 2021-06-30", None),
+        ("Report Date: 2021-03-15\nReport Date: 2021-06-30\nAs of 2021-03-15", None),
+        ("No labeled calendar date 2021-03-15 here", None),
+    ],
+)
+def test_extract_printed_as_of_reads_labeled_dates(text: str, expected: str | None) -> None:
+    from manager_mosaic.documents import extract_printed_as_of
+
+    assert extract_printed_as_of(text) == expected
+
+
+def test_printed_document_date_beats_mtime_and_folder(
+    producers_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del producers_installed
+    import os
+
+    from manager_mosaic.documents import resolve_as_of_for_document
+
+    manager_dir = tmp_path / "2098"
+    manager_dir.mkdir()
+    pdf_path = manager_dir / "report-2099-12-31.pdf"
+    pdf_path.write_bytes(_text_pdf("Investor memo. As of 2021-03-15."))
+    newer_mtime = datetime(2025, 6, 1, 12, 0, tzinfo=UTC).timestamp()
+    os.utime(pdf_path, (newer_mtime, newer_mtime))
+
+    rel = pdf_path.relative_to(manager_dir)
+    assert resolve_as_of(pdf_path, rel) == ("2099-12-31", "filename")
+    assert resolve_as_of_for_document(pdf_path, rel) == ("2021-03-15", "document_text")
+
+    out_dir = tmp_path / "out"
+    printed_sha = sha256_file(pdf_path)
+
+    def stub_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        doc_dir = Path(command[command.index("--out") + 1])
+        pdf_arg = Path(command[command.index("--pdf") + 1])
+        _stub_worker_result(
+            doc_dir,
+            sha256=sha256_file(pdf_arg),
+            entity_ref="fund:manager",
+            as_of=as_of,
+            as_of_basis=as_of_basis,
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", stub_worker)
+    counts = extract_folder(manager_dir, out_dir)
+    assert counts["documents"] == 1
+    records = json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    assert records[0]["sha256"] == printed_sha
+    assert records[0]["as_of"] == "2021-03-15"
+    assert records[0]["as_of_basis"] == "document_text"
+    result = json.loads(
+        (out_dir / "documents" / printed_sha / "result.json").read_text(encoding="utf-8")
+    )
+    assert result["as_of"] == "2021-03-15"
+    assert result["as_of_basis"] == "document_text"
+
+    undated = manager_dir / "plain.pdf"
+    undated.write_bytes(_text_pdf("Fee schedule without any report date."))
+    fixed = datetime(2019, 3, 4, 12, 0, tzinfo=UTC).timestamp()
+    os.utime(undated, (fixed, fixed))
+    out_two = tmp_path / "out-two"
+    counts = extract_folder(manager_dir, out_two)
+    undated_records = [
+        item
+        for item in json.loads((out_two / "documents.json").read_text(encoding="utf-8"))
+        if "plain.pdf" in item["paths"][0]
+    ]
+    assert undated_records[0]["as_of"] == "2019-03-04"
+    assert undated_records[0]["as_of_basis"] == "file_mtime"
+
+
 def test_as_of_order_filename_then_year_folder_then_mtime(
     producers_installed: None,
     tmp_path: Path,
@@ -200,6 +335,331 @@ def test_as_of_order_filename_then_year_folder_then_mtime(
     as_of_mtime, basis_mtime = resolve_as_of(mtime_pdf, mtime_pdf.relative_to(root))
     assert as_of_mtime == "2019-03-04"
     assert basis_mtime == "file_mtime"
+
+
+def test_resolve_as_of_for_document_falls_back_when_cover_text_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Printed-date path is skipped; filename → year folder → mtime order unchanged."""
+    import manager_mosaic.documents as documents_module
+    from manager_mosaic.documents import resolve_as_of_for_document
+
+    root = tmp_path / "mgr"
+    root.mkdir()
+    pdf = root / "report-2024-06-15.pdf"
+    pdf.write_bytes(b"%PDF-1.4 minimal")
+    rel = pdf.relative_to(root)
+    monkeypatch.setattr(documents_module, "recover_cover_text", lambda _path: None)
+    assert resolve_as_of_for_document(pdf, rel) == resolve_as_of(pdf, rel)
+
+
+def test_cover_text_from_ingest_dir_limits_to_cover_pages(tmp_path: Path) -> None:
+    from manager_mosaic.documents import cover_text_from_ingest_dir
+
+    ingest_dir = tmp_path / "ingest"
+    ingest_dir.mkdir()
+    payload = {
+        "segments": [
+            {"page": 1, "order": 1, "text": "Quarterly letter. As of 2021-03-15."},
+            {"page": 2, "order": 1, "text": "Table of contents"},
+            {"page": 3, "order": 1, "text": "As of 2099-12-31 bogus"},
+        ]
+    }
+    (ingest_dir / "segments.json").write_text(json.dumps(payload), encoding="utf-8")
+    text = cover_text_from_ingest_dir(ingest_dir)
+    assert "2021-03-15" in text
+    assert "Table of contents" in text
+    assert "2099-12-31" not in text
+
+
+def test_cover_page_boundaries_and_mixed_format_conflict_fallback(
+    producers_installed: None,
+    tmp_path: Path,
+) -> None:
+    del producers_installed
+    from manager_mosaic.documents import resolve_as_of_for_document
+
+    root = tmp_path / "mgr"
+    root.mkdir()
+
+    page2_pdf = root / "report-2099-12-31.pdf"
+    page2_pdf.write_bytes(
+        _multipage_text_pdf(["Cover page", "Investor memo. As of 30 Sept 2021.", "Appendix"])
+    )
+    assert resolve_as_of_for_document(page2_pdf, page2_pdf.relative_to(root)) == (
+        "2021-09-30",
+        "document_text",
+    )
+
+    page3_only_pdf = root / "page3-2099-12-31.pdf"
+    page3_only_pdf.write_bytes(
+        _multipage_text_pdf(["Cover page", "Table of contents", "As of 2021-03-15"])
+    )
+    assert resolve_as_of_for_document(page3_only_pdf, page3_only_pdf.relative_to(root)) == (
+        "2099-12-31",
+        "filename",
+    )
+
+    conflict_pdf = root / "conflict-2099-12-31.pdf"
+    conflict_pdf.write_bytes(_text_pdf("As of March 15, 2021. Performance as of 2020-12-31."))
+    assert resolve_as_of_for_document(conflict_pdf, conflict_pdf.relative_to(root)) == (
+        "2099-12-31",
+        "filename",
+    )
+
+
+def test_worker_resolved_date_propagates_to_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import manager_mosaic.documents as documents_module
+
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    pdf_path = manager_dir / "report-2099-12-31.pdf"
+    pdf_path.write_bytes(_text_pdf("Undated cover"))
+    doc_sha = sha256_file(pdf_path)
+
+    monkeypatch.setattr(
+        documents_module,
+        "_recover_cover_text_with_status",
+        lambda _path: (None, True),
+    )
+
+    def override_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        doc_dir = Path(command[command.index("--out") + 1])
+        assert command[command.index("--as-of") + 1] == "2099-12-31"
+        assert command[command.index("--as-of-basis") + 1] == "filename"
+        _stub_worker_result(
+            doc_dir,
+            sha256=doc_sha,
+            entity_ref="fund:manager",
+            as_of="2020-06-30",
+            as_of_basis="document_text",
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", override_worker)
+    out_dir = tmp_path / "out"
+    extract_folder(manager_dir, out_dir)
+
+    records = json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    assert records[0]["as_of"] == "2020-06-30"
+    assert records[0]["as_of_basis"] == "document_text"
+
+
+def test_cover_text_recovery_diagnoses_failures_without_warning_on_no_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+    import sys
+    from types import ModuleType
+
+    from manager_mosaic.documents import (
+        _recover_cover_text_with_status,
+        cover_text_from_ingest_dir,
+    )
+
+    pdf_path = tmp_path / "sample.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 minimal")
+
+    ingest_mod = ModuleType("doc_lineage.ingest")
+    pkg_doc_lineage = ModuleType("doc_lineage")
+    monkeypatch.setitem(sys.modules, "doc_lineage", pkg_doc_lineage)
+    monkeypatch.setitem(sys.modules, "doc_lineage.ingest", ingest_mod)
+
+    def no_text_ingest(
+        pdf: Path,
+        *,
+        output_dir: Path,
+        allow_docling: bool,
+        ocr_enabled: bool,
+    ) -> None:
+        del pdf, output_dir, allow_docling, ocr_enabled
+        raise ValueError("no text segments recovered from document")
+
+    monkeypatch.setattr(ingest_mod, "ingest_document", no_text_ingest, raising=False)
+    with caplog.at_level(logging.WARNING, logger="manager_mosaic.documents"):
+        assert _recover_cover_text_with_status(pdf_path) == (None, True)
+    assert not caplog.records
+
+    def unexpected_value_error(
+        pdf: Path,
+        *,
+        output_dir: Path,
+        allow_docling: bool,
+        ocr_enabled: bool,
+    ) -> None:
+        del pdf, output_dir, allow_docling, ocr_enabled
+        raise ValueError("unexpected parser failure")
+
+    monkeypatch.setattr(ingest_mod, "ingest_document", unexpected_value_error, raising=False)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="manager_mosaic.documents"):
+        assert _recover_cover_text_with_status(pdf_path) == (None, False)
+    assert any("unexpected parser failure" in rec.message for rec in caplog.records)
+
+    corrupt_dir = tmp_path / "corrupt-ingest"
+    corrupt_dir.mkdir()
+    (corrupt_dir / "segments.json").write_text("{not json", encoding="utf-8")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="manager_mosaic.documents"):
+        assert cover_text_from_ingest_dir(corrupt_dir) == ""
+    assert any("failed to read cover segments" in rec.message for rec in caplog.records)
+
+
+def test_cached_rerun_reuses_cover_date_evidence_and_retries_failed_recovery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import sys
+    from types import ModuleType
+
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    printed_pdf = manager_dir / "printed-2099-12-31.pdf"
+    printed_pdf.write_bytes(_text_pdf("Printed doc"))
+    undated_pdf = manager_dir / "undated.pdf"
+    undated_pdf.write_bytes(_text_pdf("Undated doc"))
+    retry_pdf = manager_dir / "retry.pdf"
+    retry_pdf.write_bytes(_text_pdf("Retry doc"))
+
+    first_mtime = datetime(2020, 1, 15, 12, 0, tzinfo=UTC).timestamp()
+    for pdf in (undated_pdf, retry_pdf):
+        os.utime(pdf, (first_mtime, first_mtime))
+
+    ingest_counts: dict[str, int] = {}
+    retry_should_fail = {"value": True}
+
+    def fake_ingest(
+        pdf: Path,
+        *,
+        output_dir: Path,
+        allow_docling: bool,
+        ocr_enabled: bool,
+    ) -> None:
+        del allow_docling, ocr_enabled
+        ingest_counts[pdf.name] = ingest_counts.get(pdf.name, 0) + 1
+        output_dir.mkdir(parents=True, exist_ok=True)
+        if pdf.name == "printed-2099-12-31.pdf":
+            text = "Report Date: 30 Sept 2021"
+        elif pdf.name == "undated.pdf":
+            raise ValueError("no text segments recovered from document")
+        elif retry_should_fail["value"]:
+            raise RuntimeError("transient ingest crash")
+        else:
+            text = "As of 2022-05-01"
+        payload = {"segments": [{"page": 1, "order": 1, "text": text}]}
+        (output_dir / "segments.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    ingest_mod = ModuleType("doc_lineage.ingest")
+    monkeypatch.setattr(ingest_mod, "ingest_document", fake_ingest, raising=False)
+    pkg_doc_lineage = ModuleType("doc_lineage")
+    monkeypatch.setitem(sys.modules, "doc_lineage", pkg_doc_lineage)
+    monkeypatch.setitem(sys.modules, "doc_lineage.ingest", ingest_mod)
+
+    worker_calls: list[str] = []
+
+    def stub_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        del timeout_seconds
+        pdf_arg = Path(command[command.index("--pdf") + 1])
+        worker_calls.append(pdf_arg.name)
+        _stub_worker_result(
+            Path(command[command.index("--out") + 1]),
+            sha256=sha256_file(pdf_arg),
+            entity_ref=command[command.index("--entity-ref") + 1],
+            as_of=command[command.index("--as-of") + 1],
+            as_of_basis=command[command.index("--as-of-basis") + 1],
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", stub_worker)
+    out_dir = tmp_path / "out"
+
+    # Run 1: all three ingest once; retry_pdf fails recovery and falls back to file_mtime.
+    extract_folder(manager_dir, out_dir)
+    assert ingest_counts == {
+        "printed-2099-12-31.pdf": 1,
+        "undated.pdf": 1,
+        "retry.pdf": 1,
+    }
+    assert sorted(worker_calls) == ["printed-2099-12-31.pdf", "retry.pdf", "undated.pdf"]
+
+    # Run 2: cached rerun reuses printed and no-text evidence (0 new ingests for them),
+    # retries failed recovery for retry.pdf, and invalidates its stale file_mtime cache.
+    retry_should_fail["value"] = False
+    worker_calls.clear()
+    extract_folder(manager_dir, out_dir)
+    assert ingest_counts == {
+        "printed-2099-12-31.pdf": 1,
+        "undated.pdf": 1,
+        "retry.pdf": 2,
+    }
+    assert worker_calls == ["retry.pdf"]
+    records = {
+        rec["paths"][0]: rec
+        for rec in json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    }
+    assert records["printed-2099-12-31.pdf"]["as_of"] == "2021-09-30"
+    assert records["printed-2099-12-31.pdf"]["as_of_basis"] == "document_text"
+    assert records["undated.pdf"]["as_of"] == "2020-01-15"
+    assert records["undated.pdf"]["as_of_basis"] == "file_mtime"
+    assert records["retry.pdf"]["as_of"] == "2022-05-01"
+    assert records["retry.pdf"]["as_of_basis"] == "document_text"
+
+    # Run 3: touch undated.pdf mtime -> still 0 new ingests, metadata fallback recomputes and reruns worker.
+    second_mtime = datetime(2023, 7, 4, 12, 0, tzinfo=UTC).timestamp()
+    os.utime(undated_pdf, (second_mtime, second_mtime))
+    worker_calls.clear()
+    extract_folder(manager_dir, out_dir)
+    assert ingest_counts == {
+        "printed-2099-12-31.pdf": 1,
+        "undated.pdf": 1,
+        "retry.pdf": 2,
+    }
+    assert worker_calls == ["undated.pdf"]
+    records_after = {
+        rec["paths"][0]: rec
+        for rec in json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    }
+    assert records_after["undated.pdf"]["as_of"] == "2023-07-04"
+    assert records_after["undated.pdf"]["as_of_basis"] == "file_mtime"
+
+    # Run 4: stale resolver version invalidates cached cover-date evidence and re-ingests.
+    cache_path = out_dir / "documents" / ".mosaic-cover-date-cache.json"
+    cache_payload = json.loads(cache_path.read_text(encoding="utf-8"))
+    printed_sha = sha256_file(printed_pdf)
+    cache_payload[printed_sha]["resolver_version"] = "0"
+    cache_path.write_text(json.dumps(cache_payload), encoding="utf-8")
+    worker_calls.clear()
+    extract_folder(manager_dir, out_dir)
+    assert ingest_counts["printed-2099-12-31.pdf"] == 2
+    assert worker_calls == []
+
+
+def test_resolve_as_of_for_document_prefers_printed_cover_date(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import manager_mosaic.documents as documents_module
+    from manager_mosaic.documents import resolve_as_of_for_document
+
+    root = tmp_path / "mgr"
+    root.mkdir()
+    pdf = root / "report-2099-12-31.pdf"
+    pdf.write_bytes(b"%PDF-1.4 minimal")
+    rel = pdf.relative_to(root)
+    monkeypatch.setattr(
+        documents_module,
+        "recover_cover_text",
+        lambda _path: "Quarterly letter. As of 2021-03-15.",
+    )
+    assert resolve_as_of_for_document(pdf, rel) == ("2021-03-15", "document_text")
 
 
 def _stub_worker_result(
@@ -400,6 +860,109 @@ def test_stale_entity_ref_invalidates_cache(
     monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
     extract_folder(manager_dir, out_dir)
     assert scheduled
+
+
+def test_stale_cached_as_of_mtime_reruns_for_printed_document_date(
+    producers_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del producers_installed
+    manager_dir = tmp_path / "2098"
+    manager_dir.mkdir()
+    pdf_path = manager_dir / "report-2099-12-31.pdf"
+    pdf_path.write_bytes(_text_pdf("Investor memo. As of 2021-03-15."))
+    out_dir = tmp_path / "out"
+    doc_sha = sha256_file(pdf_path)
+    doc_dir = out_dir / "documents" / doc_sha
+    doc_dir.mkdir(parents=True)
+    _stub_worker_result(
+        doc_dir,
+        sha256=doc_sha,
+        entity_ref="fund:manager",
+        as_of="2025-06-01",
+        as_of_basis="file_mtime",
+    )
+
+    scheduled: list[bool] = []
+
+    def fake_run_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del timeout_seconds
+        scheduled.append(True)
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        assert as_of == "2021-03-15"
+        assert as_of_basis == "document_text"
+        _stub_worker_result(
+            doc_dir,
+            sha256=doc_sha,
+            entity_ref="fund:manager",
+            as_of=as_of,
+            as_of_basis=as_of_basis,
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    extract_folder(manager_dir, out_dir)
+    assert scheduled
+    records = json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    assert records[0]["as_of"] == "2021-03-15"
+    assert records[0]["as_of_basis"] == "document_text"
+    result = json.loads((doc_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["as_of_basis"] == "document_text"
+
+
+def test_stale_as_of_basis_invalidates_cache(
+    producers_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del producers_installed
+    manager_dir = tmp_path / "2098"
+    manager_dir.mkdir()
+    pdf_path = manager_dir / "report-2099-12-31.pdf"
+    pdf_path.write_bytes(_text_pdf("Investor memo. As of 2021-03-15."))
+    out_dir = tmp_path / "out"
+    doc_sha = sha256_file(pdf_path)
+    doc_dir = out_dir / "documents" / doc_sha
+    doc_dir.mkdir(parents=True)
+    _stub_worker_result(
+        doc_dir,
+        sha256=doc_sha,
+        entity_ref="fund:manager",
+        as_of="2021-03-15",
+        as_of_basis="file_mtime",
+    )
+
+    scheduled: list[bool] = []
+
+    def fake_run_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del timeout_seconds
+        scheduled.append(True)
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        _stub_worker_result(
+            doc_dir,
+            sha256=doc_sha,
+            entity_ref="fund:manager",
+            as_of=as_of,
+            as_of_basis=as_of_basis,
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    extract_folder(manager_dir, out_dir)
+    assert scheduled
+    result = json.loads((doc_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["as_of_basis"] == "document_text"
 
 
 def test_hidden_parent_directories_are_skipped(tmp_path: Path) -> None:
