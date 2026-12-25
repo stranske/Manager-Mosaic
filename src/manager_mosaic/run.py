@@ -673,6 +673,7 @@ def run_scan(
         raise _NoPdfsFoundError(f"no PDF files under {target_path}")
 
     documents = [merged_docs[key] for key in sorted(merged_docs)]
+    readable_documents = sum(1 for doc in documents if doc.get("status") == "ok")
     output_path.mkdir(parents=True, exist_ok=True)
     if mark_output:
         _write_scan_marker(output_path)
@@ -708,6 +709,8 @@ def run_scan(
         "errors": errors,
         "detail_path": detail_path,
         "errors_path": errors_path,
+        "readable_documents": readable_documents,
+        "documents_discovered": len(documents),
     }
 
 
@@ -784,6 +787,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"fund map: {args.fund_map}", file=sys.stderr)
         print(f"errors: {len(result['errors'])}", file=sys.stderr)
         print(f"detail: {result['detail_path']}", file=sys.stderr)
+        if result["readable_documents"] == 0:
+            discovered = result["documents_discovered"]
+            print(
+                f"error: no PDFs could be read (0 of {discovered} discovered)",
+                file=sys.stderr,
+            )
+            return 1
         return 0
 
     if args.output is None:
