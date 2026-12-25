@@ -4,7 +4,25 @@ from __future__ import annotations
 
 import sys
 
-from scripts.check_deliberate_break import _pytest_command
+from scripts.check_deliberate_break import _pytest_command, parse_deliberate_break_spec
+
+
+def test_parse_deliberate_break_spec_reads_pytest_node_id() -> None:
+    body = """\
+### Acceptance Criteria
+
+- [ ] Named test: `tests/test_refresh_upstream_fixtures.py::test_failed_pins_write_rolls_back_fixture_dir` asserts exit code `1`.
+- [ ] Deliberate-break and revert: put the old behaviour back (replacing target_dir without rollback when _write_pins fails), see the named test fail, revert.
+
+In `scripts/refresh_upstream_fixtures.py:220-230`, coordinate rollback.
+"""
+    spec = parse_deliberate_break_spec(body)
+    assert spec is not None
+    assert (
+        spec.test_id
+        == "tests/test_refresh_upstream_fixtures.py::test_failed_pins_write_rolls_back_fixture_dir"
+    )
+    assert spec.break_file == "scripts/refresh_upstream_fixtures.py"
 
 
 def test_pytest_command_clears_addopts() -> None:
