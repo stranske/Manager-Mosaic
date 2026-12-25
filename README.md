@@ -4,6 +4,38 @@ Every source of manager communication says something about the same investment. 
 
 Created 2026-09-04 on the owner's decision, after an inventory of the work environment found the nearest existing tool to be phase one only: a hand-edited data file rendered to a single page, with no comparable synthesis view yet.
 
+## Install
+
+`pip install -e .` installs Manager-Mosaic: the store validator, discrepancy and thesis APIs, `mosaic-import`, and the modules those commands call. It does not install the upstream PDF producers.
+
+`mosaic-run` chains those producers with import and (by default) HTML rendering. Install them separately before using `mosaic-run`:
+
+```bash
+pip install -r runner-requirements.txt
+```
+
+That file pins `stranske/Inv-Man-Intake` (with Doc-Lineage), and `stranske/Deliverable-Render` at fixed commits.
+
+## Manager folder run (`mosaic-run`)
+
+With runner dependencies installed, point `mosaic-run` at a folder of manager PDFs.
+
+**Page generation** — extract fee facts, import per fund, and write one HTML page per fund that has fee facts:
+
+```bash
+mosaic-run <manager_dir> --output <dir> [--fund-map <path>]
+```
+
+Stdout is one JSON summary line (`documents`, `pages_written`, error counts, …); exit `0` when every fund and document succeeded, `1` when any fund or document error was recorded, or `2` when the folder is missing, has no PDFs, or producer packages from `runner-requirements.txt` are not installed (stderr names that file).
+
+**Cross-document fee scan** — extract and count fee disagreements without importing or rendering:
+
+```bash
+mosaic-run <manager_dir> --scan [--tree] [--output <dir>]
+```
+
+`--tree` treats each immediate subfolder as one manager (requires `--scan`). Stdout is one scan summary line; details land under the output directory (default `mosaic-scan-run`). Exit `2` with the same `runner-requirements.txt` install hint when producer packages are missing.
+
 ## Import run folders
 
 Install the package (`pip install -e .`) and run `mosaic-import` across one or more run folders for a single fund:
