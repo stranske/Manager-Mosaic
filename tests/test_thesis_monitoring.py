@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import date
+from pathlib import Path
 
 import pytest
 
 from manager_mosaic.discrepancy import FactRecord
+from manager_mosaic.importer import import_runs
 from manager_mosaic.periods import period_chronology_key
 from manager_mosaic.thesis import ThesisClaim, evaluate_claim
 
@@ -341,6 +344,59 @@ def test_evaluate_claim_supports_as_of_period_labels() -> None:
     check_q3 = evaluate_claim(claim, q3_comparison)
     assert check_q3.verdict == "supported"
     assert check_q3.evidence_ids == ("ev-q3",)
+
+
+def test_evaluate_claim_evaluates_mosaic_import_as_of_facts(tmp_path: Path) -> None:
+    """Facts emitted by ``import_runs`` with ``as_of:YYYY-MM-DD`` evaluate cleanly."""
+    upstream_dir = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "upstream"
+    output_dir = tmp_path / "mosaic-out"
+    import_runs(
+        [upstream_dir / "doc-lineage", upstream_dir / "inv-man-intake"],
+        output_dir,
+    )
+
+    imported_facts: list[FactRecord] = []
+    for line in (output_dir / "mosaic-records.jsonl").read_text(encoding="utf-8").splitlines():
+        record = json.loads(line)
+        if record.get("record_type") != "fact":
+            continue
+        assert record["period"].startswith("as_of:")
+        imported_facts.append(
+            FactRecord(
+                fact_key=record["fact_key"],
+                entity_ref=record["entity_ref"],
+                period=record["period"],
+                value=record["value"],
+                evidence_id=record["primary_evidence_id"],
+                unit=record.get("unit"),
+            )
+        )
+
+    assert imported_facts
+    claim = ThesisClaim(
+        claim_id="fee-cap",
+        claim_text="Management fee <= 1.6%",
+        entity_ref="fund:summit_arc_special_situations",
+        fact_key="fees.management_fee_rate",
+        expected_pattern="max",
+        threshold=0.016,
+    )
+
+    # Across both producers, the newer as_of:2026-03-04 fact (0.0125) wins.
+    latest_check = evaluate_claim(claim, imported_facts, strict_fact_keys=True)
+    assert latest_check.verdict == "supported"
+    assert latest_check.evidence_ids == (
+        "evidence:sha256:3f8cdf0ebf07c717aeaea1a780d4a27611bd324d8770cde95fb119d50b5bfac7",
+    )
+
+    # At the earlier as_of:2024-06-30 date alone, conflicting fee steps yield at_risk.
+    earlier_facts = [fact for fact in imported_facts if fact.period == "as_of:2024-06-30"]
+    earlier_check = evaluate_claim(claim, earlier_facts, strict_fact_keys=True)
+    assert earlier_check.verdict == "at_risk"
+    assert earlier_check.evidence_ids == (
+        "a6d0a63cc011285a5dd25a649487ea9f",
+        "ffcdeb7f5411589daf345f0f735161f5",
+    )
 
 
 def test_period_chronology_key_maps_quarters_and_as_of_dates() -> None:
