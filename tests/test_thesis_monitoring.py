@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import math
+from datetime import date
 
 import pytest
 
 from manager_mosaic.discrepancy import FactRecord
+from manager_mosaic.periods import period_chronology_key
 from manager_mosaic.thesis import ThesisClaim, evaluate_claim
 
 
@@ -316,6 +318,42 @@ def test_evaluate_claim_supports_as_of_period_labels() -> None:
     check_quarter_end_tie = evaluate_claim(claim, same_quarter_end)
     assert check_quarter_end_tie.verdict == "at_risk"
     assert check_quarter_end_tie.evidence_ids == ("ev-as-of", "ev-q4")
+
+    # Unsorted input order still selects the chronologically latest as_of date,
+    # including for max-threshold claims and consistent multi-fact ties.
+    max_claim = _irr_max_claim(threshold=15.0)
+    unsorted_as_of = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-06-30", 18.0, "ev-jun-b"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-01-15", 10.0, "ev-jan"),
+        FactRecord("performance.irr", "fund-alpha", "Q2 2025", 16.5, "ev-q2"),
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-06-30", 17.0, "ev-jun-a"),
+    ]
+    check_unsorted = evaluate_claim(max_claim, unsorted_as_of)
+    assert check_unsorted.verdict == "contradicted"
+    assert check_unsorted.evidence_ids == ("ev-jun-a", "ev-jun-b", "ev-q2")
+    assert check_unsorted == evaluate_claim(max_claim, list(reversed(unsorted_as_of)))
+
+    # Q3 quarter-end (September 30) orders after mid-Q3 as_of and before Q4 as_of.
+    q3_comparison = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-09-29", 8.0, "ev-sep29"),
+        FactRecord("performance.irr", "fund-alpha", "Q3 2025", 12.0, "ev-q3"),
+    ]
+    check_q3 = evaluate_claim(claim, q3_comparison)
+    assert check_q3.verdict == "supported"
+    assert check_q3.evidence_ids == ("ev-q3",)
+
+
+def test_period_chronology_key_maps_quarters_and_as_of_dates() -> None:
+    assert period_chronology_key("2025Q1") == date(2025, 3, 31)
+    assert period_chronology_key("2025-Q2") == date(2025, 6, 30)
+    assert period_chronology_key("Q3 2025") == date(2025, 9, 30)
+    assert period_chronology_key(" 2025q4 ") == date(2025, 12, 31)
+    assert period_chronology_key("as_of:2024-02-29") == date(2024, 2, 29)
+    assert period_chronology_key("  as_of:2025-03-31  ") == date(2025, 3, 31)
+
+    for invalid in ("FY2025", "as_of:2025-02-30", "as_of:0000-01-01", "AS_OF:2025-03-31"):
+        with pytest.raises(ValueError, match=r"unsupported period label:"):
+            period_chronology_key(invalid)
 
 
 @pytest.mark.parametrize(

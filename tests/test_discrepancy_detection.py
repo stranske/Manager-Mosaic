@@ -11,6 +11,7 @@ import pytest
 
 from manager_mosaic.discrepancy import (
     FactRecord,
+    _period_group_key,
     _relative_spread_percent,
     detect_numeric_discrepancies,
 )
@@ -380,6 +381,19 @@ def test_as_of_periods_preserve_raw_group_key_separate_from_quarters() -> None:
         FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 15.0, "ev-as-of"),
     ]
     assert detect_numeric_discrepancies(mixed_quarter_and_as_of, threshold_percent=5.0) == []
+
+    padded_vs_unpadded_as_of = [
+        FactRecord("performance.irr", "fund-alpha", "as_of:2025-03-31", 10.0, "ev-exact"),
+        FactRecord("performance.irr", "fund-alpha", "  as_of:2025-03-31  ", 15.0, "ev-padded"),
+    ]
+    assert detect_numeric_discrepancies(padded_vs_unpadded_as_of, threshold_percent=5.0) == []
+
+    assert _period_group_key("2025Q1") == ("quarter", 2025, 1)
+    assert _period_group_key("2025-Q1") == ("quarter", 2025, 1)
+    assert _period_group_key("Q1 2025") == ("quarter", 2025, 1)
+    assert _period_group_key("as_of:2025-03-31") == ("raw", "as_of:2025-03-31")
+    assert _period_group_key("  as_of:2025-03-31  ") == ("raw", "  as_of:2025-03-31  ")
+    assert _period_group_key("FY2025") == ("raw", "FY2025")
 
 
 def test_fact_record_rejects_blank_unit() -> None:
