@@ -21,6 +21,7 @@ from manager_mosaic.extract_folder import (
     _NoPdfsFoundError,
     extract_folder,
 )
+from manager_mosaic.importer import _values_differ
 
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
@@ -100,31 +101,79 @@ def _read_fee_facts(run_dir: Path) -> tuple[str | None, list[dict[str, Any]]]:
     return (producer if isinstance(producer, str) else None), fee_facts
 
 
-def _statements_not_shown(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return fee statements that are not the latest of their producer.
+def _statements_differ(stmt_a: dict[str, Any], stmt_b: dict[str, Any]) -> bool:
+    """Compare fee values as the importer does; values it cannot compare count as different."""
+    values_a = stmt_a.get("values")
+    values_b = stmt_b.get("values")
+    if not isinstance(values_a, list) or not isinstance(values_b, list):
+        return True
+    if any(
+        isinstance(value, bool) or not isinstance(value, (int, float))
+        for value in [*values_a, *values_b]
+    ):
+        return True
+    return _values_differ(values_a, values_b)
 
-    Orders by ``(as_of, document_id)`` per producer, as the importer picks its winner.
+
+def _latest_by_producer(
+    statements: list[dict[str, Any]],
+) -> dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
+    """Split each producer's statements into ``(shown, hidden)`` as the importer does.
+
+    Shown statements are the producer's latest-date statements with distinct values, so
+    same-date disagreements stay visible. Older statements and agreeing same-date copies
+    are hidden behind the last ``document_id``.
     """
     by_producer: dict[str, list[dict[str, Any]]] = {}
     for statement in statements:
         by_producer.setdefault(statement["producer"], []).append(statement)
-    hidden: list[dict[str, Any]] = []
+    result: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for producer in sorted(by_producer):
         candidates = by_producer[producer]
-        winner = max(candidates, key=lambda stmt: (stmt["as_of"], stmt["document_id"]))
-        for statement in candidates:
-            if statement is winner:
-                continue
+        latest_as_of = max(stmt["as_of"] for stmt in candidates)
+        shown: list[dict[str, Any]] = []
+        for statement in sorted(
+            (stmt for stmt in candidates if stmt["as_of"] == latest_as_of),
+            key=lambda stmt: stmt["document_id"],
+            reverse=True,
+        ):
+            if all(_statements_differ(statement, kept) for kept in shown):
+                shown.append(statement)
+        hidden = [stmt for stmt in candidates if not any(stmt is kept for kept in shown)]
+        result[producer] = (shown, hidden)
+    return result
+
+
+def _statements_not_shown(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return fee statements hidden behind a producer's latest statement."""
+    hidden: list[dict[str, Any]] = []
+    for producer, (shown, not_shown) in _latest_by_producer(statements).items():
+        for statement in not_shown:
             hidden.append(
                 {
                     "sha256": statement["sha256"],
                     "producer": producer,
                     "as_of": statement["as_of"],
-                    "shown_instead": winner["sha256"],
+                    "shown_instead": shown[0]["sha256"],
                 }
             )
     hidden.sort(key=lambda item: (item["producer"], item["as_of"], item["sha256"]))
     return hidden
+
+
+def _same_date_conflicts(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return producers whose latest-date fee statements disagree with each other."""
+    conflicts: list[dict[str, Any]] = []
+    for producer, (shown, _) in _latest_by_producer(statements).items():
+        if len(shown) > 1:
+            conflicts.append(
+                {
+                    "producer": producer,
+                    "as_of": shown[0]["as_of"],
+                    "documents": sorted(stmt["sha256"] for stmt in shown),
+                }
+            )
+    return conflicts
 
 
 def _run_stage(command: list[str]) -> tuple[int, str, str]:
@@ -173,6 +222,7 @@ def _run_fund(
         "producers": sorted({statement["producer"] for statement in statements}),
         "importer_counts": None,
         "statements_not_shown": _statements_not_shown(statements),
+        "same_date_conflicts": _same_date_conflicts(statements),
         "page": None,
     }
     if not statements:
@@ -275,6 +325,10 @@ def run_manager(
             if not fee_facts:
                 continue
             first = fee_facts[0]
+            fee_facts = sorted(
+                fee_facts,
+                key=lambda fact: fact["step"] if isinstance(fact.get("step"), int) else 0,
+            )
             fund["statements"].append(
                 {
                     "sha256": record["sha256"],
@@ -282,6 +336,7 @@ def run_manager(
                     "producer": producer or sub,
                     "as_of": str(first.get("as_of", record["as_of"])),
                     "document_id": str(first.get("document_id", "")),
+                    "values": [fact.get("value") for fact in fee_facts],
                 }
             )
         if len(document_errors) == errors_before and len(fund["statements"]) == statements_before:
@@ -316,6 +371,13 @@ def run_manager(
             print(
                 f"{fund['name']}: {len(hidden)} statement(s) with fee facts not shown "
                 "(not the latest of their producer)",
+                file=sys.stderr,
+            )
+        for conflict in summary["same_date_conflicts"]:
+            print(
+                f"{fund['name']}: {conflict['producer']} gave "
+                f"{len(conflict['documents'])} conflicting fee statements dated "
+                f"{conflict['as_of']}; all are shown as a discrepancy",
                 file=sys.stderr,
             )
 
