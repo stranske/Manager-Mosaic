@@ -64,3 +64,20 @@ In `scripts/refresh_upstream_fixtures.py:220-230`, coordinate rollback.
 """
     spec = parse_deliberate_break_spec(body)
     assert spec is None
+
+
+def test_parse_deliberate_break_spec_skips_apostrophe_prose_before_explicit_marker() -> None:
+    body = """\
+### Acceptance Criteria
+
+- [ ] Deliberate-break: revert won't change the result
+
+<!-- deliberate-break: test=tests/test_extract_folder.py::test_printed_document_date_beats_mtime_and_folder test-file=tests/test_extract_folder.py break-file=src/manager_mosaic/documents.py -->
+"""
+    spec = parse_deliberate_break_spec(body)
+    assert spec is not None
+    assert spec.test_id == (
+        "tests/test_extract_folder.py::test_printed_document_date_beats_mtime_and_folder"
+    )
+    assert spec.test_file == "tests/test_extract_folder.py"
+    assert spec.break_file == "src/manager_mosaic/documents.py"
