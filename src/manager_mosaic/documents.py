@@ -192,6 +192,8 @@ def _is_title_header_line(prev_line: str) -> bool:
     if header[-1] in ".!?":
         return True
     words = header.split()
+    if not words:
+        return False
     if not (words[-1][0].isupper() or words[-1][0].isdigit()):
         return False
     return not any(len(word) > 3 and word.isalpha() and word.islower() for word in words)
@@ -205,7 +207,7 @@ def _is_standalone_as_of_match(text: str, match: re.Match[str]) -> bool:
     if prefix:
         last = prefix[-1]
         if last in "\n\r":
-            prev_line = prefix.rstrip(" \t\r\n")
+            prev_line = prefix.rstrip()
             if prev_line and not label_starts_upper and not _is_title_header_line(prev_line):
                 return False
         elif last == ".":
