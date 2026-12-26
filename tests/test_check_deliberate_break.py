@@ -9,6 +9,8 @@ from scripts.check_deliberate_break import _pytest_command, parse_deliberate_bre
 
 def test_parse_deliberate_break_spec_reads_pytest_node_id() -> None:
     body = """\
+<!-- deliberate-break: test=tests/test_refresh_upstream_fixtures.py::test_failed_pins_write_rolls_back_fixture_dir test-file=tests/test_refresh_upstream_fixtures.py break-file=scripts/refresh_upstream_fixtures.py -->
+
 ### Acceptance Criteria
 
 - [ ] Named test: `tests/test_refresh_upstream_fixtures.py::test_failed_pins_write_rolls_back_fixture_dir` asserts exit code `1`.
@@ -22,6 +24,7 @@ In `scripts/refresh_upstream_fixtures.py:220-230`, coordinate rollback.
         spec.test_id
         == "tests/test_refresh_upstream_fixtures.py::test_failed_pins_write_rolls_back_fixture_dir"
     )
+    assert spec.test_file == "tests/test_refresh_upstream_fixtures.py"
     assert spec.break_file == "scripts/refresh_upstream_fixtures.py"
 
 
@@ -48,3 +51,16 @@ def test_parse_deliberate_break_spec_reads_explicit_marker_for_issue_265() -> No
     )
     assert spec.test_file == "tests/test_extract_folder.py"
     assert spec.break_file == "src/manager_mosaic/documents.py"
+
+
+def test_parse_deliberate_break_spec_fallback_rejects_inline_node_id_issue_282() -> None:
+    body = """\
+### Acceptance Criteria
+
+- [ ] Named test: `tests/test_refresh_upstream_fixtures.py::test_failed_pins_write_rolls_back_fixture_dir` asserts exit code `1`.
+- [ ] Deliberate-break and revert: put the old behaviour back (replacing target_dir without rollback when _write_pins fails), see the named test fail, revert.
+
+In `scripts/refresh_upstream_fixtures.py:220-230`, coordinate rollback.
+"""
+    spec = parse_deliberate_break_spec(body)
+    assert spec is None

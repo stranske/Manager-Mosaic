@@ -19,15 +19,6 @@ from importlib import import_module, metadata
 from io import BytesIO
 from pathlib import Path
 
-_OSERROR_UNICODE_INDEX_ERRORS = (OSError, UnicodeError, IndexError)
-_SUBPROCESS_IMPORT_OS_ERRORS = (
-    subprocess.TimeoutExpired,
-    subprocess.CalledProcessError,
-    ImportError,
-    OSError,
-)
-
-
 VERDICT_PASS = "PASS"
 VERDICT_HOLLOW = "FAIL_HOLLOW"
 VERDICT_BROKEN = "FAIL_BROKEN"
@@ -35,10 +26,6 @@ VERDICT_SKIPPED = "SKIPPED"
 
 MARKER_RE = re.compile(
     r"(?:<!--\s*)?deliberate-break:\s*(?P<body>.*?)(?:\s*-->)?$",
-    re.IGNORECASE,
-)
-MARKER_KEY_ASSIGNMENT_RE = re.compile(
-    r"(?:^|\s)(?:test-id|test-file|break-file|revert-file|command|test|file)\s*=",
     re.IGNORECASE,
 )
 SECTION_HEADER_RE = re.compile(r"^#{2,6}\s+(.+?)\s*$", re.MULTILINE)
@@ -111,15 +98,7 @@ def _acceptance_criteria(markdown: str) -> str:
 
 def _parse_key_values(text: str) -> dict[str, str]:
     values: dict[str, str] = {}
-    try:
-        tokens = shlex.split(text)
-    except ValueError as exc:
-        if MARKER_KEY_ASSIGNMENT_RE.search(text.replace("_", "-")):
-            raise ValueError(
-                f"deliberate-break marker has unbalanced quote ({exc}); line: {text!r}"
-            ) from exc
-        return {}
-    for token in tokens:
+    for token in shlex.split(text):
         if "=" not in token:
             continue
         key, value = token.split("=", 1)
@@ -159,27 +138,8 @@ def _explicit_marker(section: str) -> DeliberateBreakSpec | None:
     return None
 
 
-def _parse_named_test_reference(named_line: str) -> tuple[str, str] | None:
-    """Parse ``Named test: `path.py::test_name` `` acceptance prose."""
-
-    match = re.search(r"\bnamed test:\s*`([^`]+)`", named_line, re.IGNORECASE)
-    if not match:
-        return None
-    reference = match.group(1).strip()
-    if "::" not in reference:
-        return None
-    test_file, test_name = reference.split("::", 1)
-    if not test_file.endswith(".py") or not test_name:
-        return None
-    return test_file, test_name
-
-
 def _extract_fallback_test_name(named_line: str) -> str | None:
     """Extract a pytest test name from acceptance-criteria prose."""
-
-    named_reference = _parse_named_test_reference(named_line)
-    if named_reference is not None:
-        return named_reference[1]
 
     quoted_with = re.search(r"\bwith\s+`([^`]+)`", named_line)
     if quoted_with:
@@ -218,20 +178,13 @@ def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec | 
     if not named_line or not break_line:
         return None
 
-    named_reference = _parse_named_test_reference(named_line)
-    if named_reference is not None:
-        test_file, test_name = named_reference
-    else:
-        test_file_match = re.search(r"`([^`]*(?:test|tests)[^`]*\.py)`", named_line)
-        test_name = _extract_fallback_test_name(named_line)
-        if not test_file_match or not test_name:
-            return None
-        test_file = test_file_match.group(1)
-
+    test_file_match = re.search(r"`([^`]*(?:test|tests)[^`]*\.py)`", named_line)
+    test_name = _extract_fallback_test_name(named_line)
     break_file = _infer_break_file(break_line, named_line, markdown)
-    if not test_name or not break_file:
+    if not test_file_match or not test_name or not break_file:
         return None
 
+    test_file = test_file_match.group(1)
     test_id = f"{test_file}::{test_name}"
     return DeliberateBreakSpec(test_id, test_file, break_file, _pytest_command(test_id))
 
@@ -272,17 +225,6 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
     ordered_paths: list[str] = []
     for text in (named_line, markdown):
         ordered_paths.extend(_candidate_paths(text))
-
-    named_reference = _parse_named_test_reference(named_line)
-    if named_reference is not None:
-        module_stem = Path(named_reference[0]).stem
-        if module_stem.startswith("test_"):
-            script_candidate = f"scripts/{module_stem.removeprefix('test_')}.py"
-            for path in ordered_paths:
-                if path == script_candidate or path.startswith(f"{script_candidate[:-3]}/"):
-                    return path
-            if re.search(r"_write_pins|without rollback", break_line, re.IGNORECASE):
-                return script_candidate
 
     github_workflow_paths = [path for path in ordered_paths if ".github/workflows/" in path]
     if github_workflow_paths:
@@ -706,7 +648,7 @@ def _python_shebang_launcher(
     """Return a verified Python shebang launcher, preserving interpreter flags."""
     try:
         shebang = executable.read_text(encoding="utf-8").splitlines()[0]
-    except _OSERROR_UNICODE_INDEX_ERRORS:
+    except (OSError, UnicodeError, IndexError):
         return None
     if not shebang.startswith("#!"):
         return None
@@ -836,7 +778,7 @@ def _run_with_runtime_deps(
 
     try:
         _ensure_pytest_runtime_deps()
-    except _SUBPROCESS_IMPORT_OS_ERRORS as exc:
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError, ImportError, OSError) as exc:
         raise RuntimeDependencyError(exc) from exc
     try:
         probe_succeeded = _pyyaml_probe_succeeds(command, cwd)
