@@ -286,6 +286,8 @@ def test_second_run_does_not_rerun_documents(
         ("U.S. as of December 31, 2024", None),
         ("Allocation: as of December 31, 2024", None),
         ("Allocation:\nas of December 31, 2024", None),
+        ("Staff Recommendation\nas of February 26, 2025", "2025-02-26"),
+        ("Staff Recommendation\nas of 2025-02-26", "2025-02-26"),
         ("Staff Recommendation | As of February 26, 2025", "2025-02-26"),
         ("BPEA IX (As of February 26, 2025)", "2025-02-26"),
         ("BPEA IX (As of February 26, 2025) | Staff Recommendation", "2025-02-26"),

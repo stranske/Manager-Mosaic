@@ -184,6 +184,19 @@ def _normalize_date_label(label: str) -> str:
     return re.sub(r"\s+", " ", label.strip()).casefold()
 
 
+def _is_title_header_line(prev_line: str) -> bool:
+    """Return True when the last line of ``prev_line`` looks like a standalone title/header."""
+    header = prev_line.rsplit("\n", 1)[-1].rsplit("\r", 1)[-1].strip(" \t")
+    if not header or header[-1] in ":,;-":
+        return False
+    if header[-1] in ".!?":
+        return True
+    words = header.split()
+    if not (words[-1][0].isupper() or words[-1][0].isdigit()):
+        return False
+    return not any(len(word) > 3 and word.isalpha() and word.islower() for word in words)
+
+
 def _is_standalone_as_of_match(text: str, match: re.Match[str]) -> bool:
     """Return True when an ``as of`` date appears in a standalone/header position, not mid-sentence prose."""
     label_starts_upper = match.group("label")[:1].isupper()
@@ -193,7 +206,7 @@ def _is_standalone_as_of_match(text: str, match: re.Match[str]) -> bool:
         last = prefix[-1]
         if last in "\n\r":
             prev_line = prefix.rstrip(" \t\r\n")
-            if prev_line and not label_starts_upper and prev_line[-1] not in ".!?":
+            if prev_line and not label_starts_upper and not _is_title_header_line(prev_line):
                 return False
         elif last == ".":
             if not label_starts_upper:
