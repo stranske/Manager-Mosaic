@@ -9,7 +9,7 @@ import json
 import math
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 from itertools import combinations
 from pathlib import Path
@@ -413,10 +413,63 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
     return validated
 
 
+def _statement_variable_ids(statement: dict[str, Any]) -> set[str]:
+    return {
+        vid
+        for fact in statement.get("facts", ())
+        if isinstance((vid := fact.get("variable_id")), str) and vid
+    }
+
+
+def _candidates_after_explicit_replacement(
+    candidates: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop statements explicitly replaced by another candidate in the same bucket."""
+    statements_by_variable: dict[str, set[int]] = {}
+    for index, statement in enumerate(candidates):
+        for variable_id in _statement_variable_ids(statement):
+            statements_by_variable.setdefault(variable_id, set()).add(index)
+
+    replaced: set[int] = set()
+    for index, statement in enumerate(candidates):
+        for fact in statement.get("facts", ()):
+            link = fact.get("supersedes_variable_id")
+            if not isinstance(link, str):
+                continue
+            # Honor a link only when it names exactly one other statement; an
+            # ambiguous link falls through to the (as_of, document_id) selection.
+            targets = statements_by_variable.get(link, set()) - {index}
+            if len(targets) == 1:
+                replaced.update(targets)
+
+    remaining = [statement for index, statement in enumerate(candidates) if index not in replaced]
+    # A replacement cycle removes every candidate; fall back to the tie-break.
+    return remaining or list(candidates)
+
+
+def _latest_distinct_statements(
+    candidates: Sequence[dict[str, Any]],
+    *,
+    differ: Callable[[dict[str, Any], dict[str, Any]], bool],
+) -> list[dict[str, Any]]:
+    """Select distinct statements at the latest eligible date in descending document order."""
+    eligible = _candidates_after_explicit_replacement(candidates)
+    latest_as_of = max(stmt["as_of"] for stmt in eligible)
+    shown: list[dict[str, Any]] = []
+    for stmt in sorted(
+        (stmt for stmt in eligible if stmt["as_of"] == latest_as_of),
+        key=lambda stmt: stmt["document_id"],
+        reverse=True,
+    ):
+        if all(differ(stmt, kept) for kept in shown):
+            shown.append(stmt)
+    return shown
+
+
 def latest_statements(
     facts: Sequence[dict[str, Any]],
 ) -> dict[tuple[str, str], dict[str, dict[str, Any]]]:
-    """Group facts by ``(entity_ref, ontology_key)`` and keep each producer's latest statement."""
+    """Group facts by ``(entity_ref, ontology_key)`` and keep each producer's latest statements."""
     statement_buckets: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
     for fact in facts:
         bucket_key = (
@@ -470,19 +523,8 @@ def latest_statements(
         producer_map: dict[str, dict[str, Any]] = {}
         for producer in sorted(by_group_and_producer[group_key]):
             candidates = by_group_and_producer[group_key][producer]
-            latest_as_of = max(stmt["as_of"] for stmt in candidates)
-            # Same-date statements that agree collapse into the last document_id; statements
-            # that disagree are all kept, because no rule says which of them is right.
-            distinct: list[dict[str, Any]] = []
-            for stmt in sorted(
-                (stmt for stmt in candidates if stmt["as_of"] == latest_as_of),
-                key=lambda stmt: stmt["document_id"],
-                reverse=True,
-            ):
-                if all(_statements_differ(stmt, kept) for kept in distinct):
-                    distinct.append(stmt)
-            winner = distinct[0]
-            winner["same_date_conflicts"] = distinct[1:]
+            winner, *conflicts = _latest_distinct_statements(candidates, differ=_statements_differ)
+            winner["same_date_conflicts"] = conflicts
             producer_map[producer] = winner
         result[group_key] = producer_map
     return result

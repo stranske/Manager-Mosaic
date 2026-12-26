@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import re
@@ -539,3 +540,256 @@ def test_same_date_disagreement_is_listed_in_summary_and_stderr(
             "shown_instead": "c" * 64,
         }
     ]
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["replacement", "unlinked"])
+def test_explicit_replacement_beats_document_id_in_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    import manager_mosaic.run as run_module
+
+    manager_dir = tmp_path / "EQT"
+    manager_dir.mkdir()
+    out_dir = tmp_path / "run"
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json", [("BPEA Private Equity Fund IX", ["bpea-ix"])]
+    )
+    as_of = "2025-01-23"
+    producer = "stranske/Doc-Lineage"
+    old_payload = json.loads((NJ_PDF.parents[1] / "facts.json").read_text(encoding="utf-8"))
+    new_payload = json.loads((RI_PDF.parents[1] / "facts.json").read_text(encoding="utf-8"))
+    replacement = new_payload["facts"][0]
+    if linked:
+        replacement["supersedes_variable_id"] = old_payload["facts"][0]["variable_id"]
+    else:
+        replacement.pop("supersedes_variable_id", None)
+    assert replacement["document_id"] < old_payload["facts"][0]["document_id"]
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        records = []
+        for sha, pdf, payload in ((NJ_SHA, NJ_PDF, old_payload), (RI_SHA, RI_PDF, new_payload)):
+            run_dir = output_path / "documents" / sha / "dl"
+            (run_dir / "source").mkdir(parents=True)
+            shutil.copy(pdf, run_dir / "source")
+            payload["producer"] = producer
+            for fact in payload["facts"]:
+                fact["as_of"] = as_of
+            (run_dir / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
+            records.append(
+                {
+                    "sha256": sha,
+                    "entity_ref": f"fund:{FUND_SLUG}",
+                    "paths": [str(manager_path / pdf.name)],
+                    "as_of": as_of,
+                    "status": "ok",
+                }
+            )
+        (output_path / "documents.json").write_text(json.dumps(records), encoding="utf-8")
+        return {"documents": len(records), "no_text_layer": 0}
+
+    run_stage = run_module._run_stage
+
+    def render_stub(command: list[str]) -> tuple[int, str, str]:
+        if command[2] == "deliverable_render.cli.render_html":
+            Path(command[command.index("--out") + 1]).write_text("<html></html>", encoding="utf-8")
+            return 0, "", ""
+        return run_stage(command)
+
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+    monkeypatch.setattr(run_module, "_run_stage", render_stub)
+
+    assert main([str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]) == 0
+
+    fund_dir = out_dir / "funds" / FUND_SLUG
+    summary = json.loads((fund_dir / "summary.json").read_text(encoding="utf-8"))
+    records = (fund_dir / "mosaic" / "mosaic-records.jsonl").read_text(encoding="utf-8")
+    facts = [
+        record
+        for record in map(json.loads, records.splitlines())
+        if record["record_type"] == "fact"
+    ]
+    assert {(fact["document_id"], fact["status"]) for fact in facts} == {
+        (f"document:{RI_SHA}", "asserted"),
+        (f"document:{NJ_SHA}", "superseded" if linked else "asserted"),
+    }
+    if linked:
+        assert summary["statements_not_shown"] == [
+            {"sha256": NJ_SHA, "producer": producer, "as_of": as_of, "shown_instead": RI_SHA}
+        ]
+        assert summary["same_date_conflicts"] == []
+    else:
+        assert summary["statements_not_shown"] == []
+        assert summary["same_date_conflicts"] == [
+            {"producer": producer, "as_of": as_of, "documents": [RI_SHA, NJ_SHA]}
+        ]
+
+
+def _make_var_id(seed: str) -> str:
+    return f"var:{hashlib.sha256(seed.encode('utf-8')).hexdigest()}"
+
+
+def test_run_manager_supersedes_link_sets_shown_instead_via_collected_facts(
+    producers_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Hidden-statement summary uses facts collected in run_manager, not document_id alone."""
+    del producers_installed
+    manager_dir = tmp_path / "EQT"
+    manager_dir.mkdir()
+    out_dir = tmp_path / "run"
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json", [("BPEA Private Equity Fund IX", ["bpea-ix"])]
+    )
+    as_of = "2025-01-23"
+    producer = "stranske/Doc-Lineage"
+    old_payload = json.loads((NJ_PDF.parents[1] / "facts.json").read_text(encoding="utf-8"))
+    new_payload = json.loads((RI_PDF.parents[1] / "facts.json").read_text(encoding="utf-8"))
+    assert new_payload["facts"][0]["document_id"] < old_payload["facts"][0]["document_id"]
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        records = []
+        for sha, pdf, payload in ((NJ_SHA, NJ_PDF, old_payload), (RI_SHA, RI_PDF, new_payload)):
+            run_dir = output_path / "documents" / sha / "dl"
+            (run_dir / "source").mkdir(parents=True)
+            shutil.copy(pdf, run_dir / "source")
+            payload = json.loads(json.dumps(payload))
+            payload["producer"] = producer
+            if sha == RI_SHA:
+                payload["facts"][0]["supersedes_variable_id"] = old_payload["facts"][0][
+                    "variable_id"
+                ]
+            for fact in payload["facts"]:
+                fact["as_of"] = as_of
+            (run_dir / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
+            records.append(
+                {
+                    "sha256": sha,
+                    "entity_ref": f"fund:{FUND_SLUG}",
+                    "paths": [str(manager_path / pdf.name)],
+                    "as_of": as_of,
+                    "status": "ok",
+                }
+            )
+        (output_path / "documents.json").write_text(json.dumps(records), encoding="utf-8")
+        return {"documents": len(records), "no_text_layer": 0}
+
+    run_stage = run_module._run_stage
+
+    def render_stub(command: list[str]) -> tuple[int, str, str]:
+        if command[2] == "deliverable_render.cli.render_html":
+            Path(command[command.index("--out") + 1]).write_text("<html></html>", encoding="utf-8")
+            return 0, "", ""
+        return run_stage(command)
+
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+    monkeypatch.setattr(run_module, "_run_stage", render_stub)
+
+    assert main([str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]) == 0
+    summary = json.loads(
+        (out_dir / "funds" / FUND_SLUG / "summary.json").read_text(encoding="utf-8")
+    )
+    # Without statement facts, document_id tie-break would show NJ_SHA instead of RI_SHA.
+    assert summary["statements_not_shown"] == [
+        {"sha256": NJ_SHA, "producer": producer, "as_of": as_of, "shown_instead": RI_SHA}
+    ]
+    assert _stdout_counts(capsys)["pages_written"] == 1
+
+
+@pytest.mark.parametrize(
+    "bad_variable_id",
+    [pytest.param(None, id="missing"), pytest.param([], id="unhashable")],
+)
+def test_malformed_variable_id_with_supersedes_does_not_abort_manager_run(
+    bad_variable_id: object,
+    producers_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del producers_installed
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26-alpha.pdf")
+    shutil.copy(NJ_PDF, manager_dir / "nj-doi-2025-01-23-beta.pdf")
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json", [("Alpha Fund", ["alpha"]), ("Beta Fund", ["beta"])]
+    )
+    out_dir = tmp_path / "run"
+    argv = [str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]
+    as_of = "2025-01-23"
+    linked_var = _make_var_id("alpha-linked-target")
+    replacement_var = _make_var_id("alpha-replacement")
+
+    beta_template = json.loads((NJ_PDF.parents[1] / "facts.json").read_text(encoding="utf-8"))
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        records = []
+        alpha_specs = (
+            ("c" * 64, "document:alpha-high", None),
+            ("d" * 64, "document:alpha-low", replacement_var),
+        )
+        for sha, document_id, variable_id in alpha_specs:
+            run_dir = output_path / "documents" / sha / "dl"
+            run_dir.mkdir(parents=True)
+            fact = {
+                "ontology_key": "fees.management_fee_rate",
+                "as_of": as_of,
+                "document_id": document_id,
+                "value": 0.02,
+                "unit": "ratio_per_year",
+            }
+            if variable_id is not None:
+                fact["variable_id"] = variable_id
+                if variable_id == replacement_var:
+                    fact["supersedes_variable_id"] = linked_var
+            elif bad_variable_id is not None:
+                fact["variable_id"] = bad_variable_id
+            payload = {"producer": "doc-lineage", "schema_version": "fact-set/v1", "facts": [fact]}
+            (run_dir / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
+            records.append(
+                {
+                    "sha256": sha,
+                    "entity_ref": "fund:alpha_fund",
+                    "paths": [f"{manager_path}/memo-2025-02-26-alpha.pdf"],
+                    "as_of": as_of,
+                    "status": "ok",
+                }
+            )
+
+        beta_sha = NJ_SHA
+        run_dir = output_path / "documents" / beta_sha / "dl"
+        (run_dir / "source").mkdir(parents=True)
+        shutil.copy(NJ_PDF, run_dir / "source")
+        beta_payload = json.loads(json.dumps(beta_template))
+        beta_payload["producer"] = beta_template["producer"]
+        for fact in beta_payload["facts"]:
+            fact["entity_ref"] = "fund:beta_fund"
+            fact["as_of"] = as_of
+        (run_dir / "facts.json").write_text(json.dumps(beta_payload), encoding="utf-8")
+        records.append(
+            {
+                "sha256": beta_sha,
+                "entity_ref": "fund:beta_fund",
+                "paths": [f"{manager_path}/nj-doi-2025-01-23-beta.pdf"],
+                "as_of": as_of,
+                "status": "ok",
+            }
+        )
+        (output_path / "documents.json").write_text(json.dumps(records), encoding="utf-8")
+        return {"documents": len(records), "no_text_layer": 0}
+
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+
+    assert main(argv) == 1
+    counts = _stdout_counts(capsys)
+    assert counts["fund_errors"] == 1
+    assert counts["pages_written"] == 1
+    assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
+    assert not (out_dir / "funds" / "alpha_fund" / "alpha_fund.html").exists()
+    alpha_summary = json.loads((out_dir / "funds" / "alpha_fund" / "summary.json").read_text())
+    assert alpha_summary["error"]["stage"] == "import"
+    assert (out_dir / "run-summary.json").is_file()
+    run_summary = json.loads((out_dir / "run-summary.json").read_text())
+    assert [error["fund"] for error in run_summary["fund_errors"]] == ["Alpha Fund"]
