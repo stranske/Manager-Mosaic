@@ -222,12 +222,254 @@ def test_second_run_does_not_rerun_documents(
         ("Report Date: March 15, 2021\nDate of Report: 2021-06-30", None),
         ("Report Date: 2021-03-15\nReport Date: 2021-06-30\nAs of 2021-03-15", None),
         ("No labeled calendar date 2021-03-15 here", None),
+        (
+            "ERSRI: The Private Equity allocation as of December 31, 2024, is 17.1%.",
+            None,
+        ),
+        (
+            "The Private Equity allocation as of December 31, 2024 is 17.1%.",
+            None,
+        ),
+        (
+            "The allocation, as of December 31, 2024, is 17.1%.",
+            None,
+        ),
+        (
+            "As of December 31, 2024, the Private Equity allocation is 17.1%.",
+            None,
+        ),
+        (
+            "As of December 31, 2024 the Private Equity allocation is 17.1%.",
+            None,
+        ),
+        (
+            "The Private Equity allocation\nas of December 31, 2024 is 17.1%.",
+            None,
+        ),
+        (
+            "The Private Equity allocation\nas of December 31, 2024.",
+            None,
+        ),
+        (
+            "The Private Equity allocation (as of December 31, 2024) is 17.1%.",
+            None,
+        ),
+        (
+            "The Private Equity allocation is 17.1% (as of December 31, 2024).",
+            None,
+        ),
+        (
+            "Total Firm AUM: $28.4 billion (as of December 31, 2024)",
+            None,
+        ),
+        (
+            "The Private Equity allocation is 17.1% (as of December 31, 2024)\ncompared to target.",
+            None,
+        ),
+        ("(as of February 26, 2025)", "2025-02-26"),
+        (
+            "The fund (As of December 31, 2024) has $12.5 billion in commitments.",
+            None,
+        ),
+        (
+            "BPEA IX (As of December 31, 2024), the Private Equity allocation is 17.1%.",
+            None,
+        ),
+        (
+            "The allocation [as of December 31, 2024] was 17.1%.",
+            None,
+        ),
+        (
+            "The fund (as of December 31, 2024 the allocation is 17.1%).",
+            None,
+        ),
+        ("U.S. as of December 31, 2024", None),
+        ("Allocation: as of December 31, 2024", None),
+        ("Allocation:\nas of December 31, 2024", None),
+        ("Staff Recommendation\nas of February 26, 2025", "2025-02-26"),
+        ("Staff Recommendation\nas of 2025-02-26", "2025-02-26"),
+        ("\u00a0\nas of February 26, 2025", "2025-02-26"),
+        ("\u00a0\nas of 2025-02-26", "2025-02-26"),
+        ("Staff Recommendation | As of February 26, 2025", "2025-02-26"),
+        ("BPEA IX (As of February 26, 2025)", "2025-02-26"),
+        ("BPEA IX (As of February 26, 2025) | Staff Recommendation", "2025-02-26"),
+        ("BPEA IX [As of February 26, 2025]", "2025-02-26"),
+        ("BPEA IX — As of 2025-02-26", "2025-02-26"),
+        ("BPEA IX - As of 2025-02-26", "2025-02-26"),
+        ("- As of 2025-02-26", "2025-02-26"),
+        ("year-end-as of 2025-02-26", None),
+        (
+            "As of 2024-12-31\nThe allocation as of December 31, 2024, is 17.1%.",
+            "2024-12-31",
+        ),
     ],
 )
 def test_extract_printed_as_of_reads_labeled_dates(text: str, expected: str | None) -> None:
     from manager_mosaic.documents import extract_printed_as_of
 
     assert extract_printed_as_of(text) == expected
+
+
+def test_bpea_staff_memo_ignores_mid_sentence_as_of_and_keeps_filename_date(
+    producers_installed: None,
+    tmp_path: Path,
+) -> None:
+    del producers_installed
+    from manager_mosaic.documents import (
+        extract_printed_as_of,
+        recover_cover_text,
+        resolve_as_of_for_document,
+    )
+    from manager_mosaic.importer import import_runs
+
+    manager_dir = tmp_path / "EQT"
+    manager_dir.mkdir()
+    ri_copy = manager_dir / "memo-2025-02-26-bpea-ix.pdf"
+    nj_copy = manager_dir / "nj-doi-2025-01-23-bpea-ix.pdf"
+    shutil.copy(RI_PDF, ri_copy)
+    shutil.copy(NJ_PDF, nj_copy)
+
+    cover_text = recover_cover_text(ri_copy)
+    assert cover_text is not None
+    assert "allocation as of December 31, 2024" in cover_text
+    assert extract_printed_as_of(cover_text) is None
+    assert resolve_as_of_for_document(ri_copy, ri_copy.relative_to(manager_dir)) == (
+        "2025-02-26",
+        "filename",
+    )
+    assert resolve_as_of_for_document(nj_copy, nj_copy.relative_to(manager_dir)) == (
+        "2025-01-23",
+        "filename",
+    )
+
+    fund_map = tmp_path / "fund-map.json"
+    _write_fund_map(fund_map)
+    out_dir = tmp_path / "out"
+    counts = extract_folder(manager_dir, out_dir, fund_map=json.loads(fund_map.read_text()))
+    assert counts == {"documents": 2, "errors": 0, "no_text_layer": 0, "with_fee_facts": 2}
+
+    records = {
+        rec["sha256"]: rec
+        for rec in json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    }
+    assert records[RI_SHA]["as_of"] == "2025-02-26"
+    assert records[RI_SHA]["as_of_basis"] == "filename"
+    assert records[NJ_SHA]["as_of"] == "2025-01-23"
+    assert records[NJ_SHA]["as_of_basis"] == "filename"
+
+    ri_result = json.loads(
+        (out_dir / "documents" / RI_SHA / "result.json").read_text(encoding="utf-8")
+    )
+    assert ri_result["as_of"] == "2025-02-26"
+    assert ri_result["as_of_basis"] == "filename"
+
+    import_dir = tmp_path / "imported"
+    import_runs(
+        [
+            out_dir / "documents" / RI_SHA / "dl",
+            out_dir / "documents" / RI_SHA / "imi",
+            out_dir / "documents" / NJ_SHA / "imi",
+        ],
+        import_dir,
+    )
+    imported_records = [
+        json.loads(line)
+        for line in (import_dir / "mosaic-records.jsonl").read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+    imi_facts = [
+        rec
+        for rec in imported_records
+        if rec["record_type"] == "fact" and rec["producer"] == "stranske/Inv-Man-Intake"
+    ]
+    assert imi_facts
+    asserted_imi = [fact for fact in imi_facts if fact["status"] == "asserted"]
+    superseded_imi = [fact for fact in imi_facts if fact["status"] == "superseded"]
+    assert [(fact["period"], fact["document_id"]) for fact in asserted_imi] == [
+        ("as_of:2025-02-26", f"document:{RI_SHA}")
+    ]
+    assert [(fact["period"], fact["document_id"]) for fact in superseded_imi] == [
+        ("as_of:2025-01-23", f"document:{NJ_SHA}")
+    ]
+    discrepancies = [rec for rec in imported_records if rec["record_type"] == "discrepancy"]
+    assert len(discrepancies) == 1
+    imi_statements = [
+        stmt
+        for stmt in discrepancies[0]["statements"]
+        if stmt["producer"] == "stranske/Inv-Man-Intake"
+    ]
+    assert [(stmt["as_of"], stmt["values"]) for stmt in imi_statements] == [
+        ("2025-02-26", [0.0155])
+    ]
+
+
+def test_bpea_staff_memo_invalidates_stale_v1_cover_date_cache(
+    producers_installed: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del producers_installed
+    from manager_mosaic.documents import COVER_DATE_RESOLVER_VERSION
+
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26-bpea-ix.pdf")
+
+    out_dir = tmp_path / "out"
+    doc_dir = out_dir / "documents" / RI_SHA
+    doc_dir.mkdir(parents=True)
+    cache_path = out_dir / "documents" / ".mosaic-cover-date-cache.json"
+    cache_path.write_text(
+        json.dumps(
+            {
+                RI_SHA: {
+                    "resolver_version": "1",
+                    "printed_as_of": "2024-12-31",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    _stub_worker_result(
+        doc_dir,
+        sha256=RI_SHA,
+        entity_ref="fund:manager",
+        as_of="2024-12-31",
+        as_of_basis="document_text",
+    )
+
+    seen_args: list[tuple[str, str]] = []
+
+    def fake_run_worker(
+        command: list[str],
+        *,
+        timeout_seconds: int,
+    ) -> tuple[int, str, str]:
+        del timeout_seconds
+        as_of = command[command.index("--as-of") + 1]
+        as_of_basis = command[command.index("--as-of-basis") + 1]
+        seen_args.append((as_of, as_of_basis))
+        _stub_worker_result(
+            doc_dir,
+            sha256=RI_SHA,
+            entity_ref="fund:manager",
+            as_of=as_of,
+            as_of_basis=as_of_basis,
+        )
+        return 0, "", ""
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
+    extract_folder(manager_dir, out_dir)
+
+    assert seen_args == [("2025-02-26", "filename")]
+    refreshed_cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert refreshed_cache[RI_SHA] == {
+        "resolver_version": COVER_DATE_RESOLVER_VERSION,
+        "printed_as_of": None,
+    }
+    records = json.loads((out_dir / "documents.json").read_text(encoding="utf-8"))
+    assert records[0]["as_of"] == "2025-02-26"
+    assert records[0]["as_of_basis"] == "filename"
 
 
 def test_printed_document_date_beats_mtime_and_folder(
@@ -786,7 +1028,7 @@ def test_stale_worker_version_invalidates_cache(
     doc_dir.mkdir(parents=True)
     payload = {
         "sha256": RI_SHA,
-        "entity_ref": "fund:bpea_private_equity_fund_ix",
+        "entity_ref": "fund:manager",
         "as_of": "2025-02-26",
         "as_of_basis": "filename",
         "status": "ok",
@@ -805,12 +1047,14 @@ def test_stale_worker_version_invalidates_cache(
         *,
         timeout_seconds: int,
     ) -> tuple[int, str, str]:
-        del command, timeout_seconds
+        del timeout_seconds
+        assert command[command.index("--as-of") + 1] == "2025-02-26"
+        assert command[command.index("--as-of-basis") + 1] == "filename"
         scheduled.append(True)
         _stub_worker_result(
             doc_dir,
             sha256=RI_SHA,
-            entity_ref="fund:bpea_private_equity_fund_ix",
+            entity_ref="fund:manager",
             as_of="2025-02-26",
             as_of_basis="filename",
         )
@@ -818,7 +1062,11 @@ def test_stale_worker_version_invalidates_cache(
 
     monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
     extract_folder(manager_dir, out_dir)
-    assert scheduled
+    assert scheduled == [True]
+
+    scheduled.clear()
+    extract_folder(manager_dir, out_dir)
+    assert scheduled == []
 
 
 def test_stale_entity_ref_invalidates_cache(
@@ -846,7 +1094,9 @@ def test_stale_entity_ref_invalidates_cache(
         *,
         timeout_seconds: int,
     ) -> tuple[int, str, str]:
-        del command, timeout_seconds
+        del timeout_seconds
+        assert command[command.index("--as-of") + 1] == "2025-02-26"
+        assert command[command.index("--as-of-basis") + 1] == "filename"
         scheduled.append(True)
         _stub_worker_result(
             doc_dir,
@@ -859,7 +1109,11 @@ def test_stale_entity_ref_invalidates_cache(
 
     monkeypatch.setattr(extract_folder_module, "_run_worker", fake_run_worker)
     extract_folder(manager_dir, out_dir)
-    assert scheduled
+    assert scheduled == [True]
+
+    scheduled.clear()
+    extract_folder(manager_dir, out_dir)
+    assert scheduled == []
 
 
 def test_stale_cached_as_of_mtime_reruns_for_printed_document_date(

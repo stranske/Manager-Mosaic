@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 WORKER_VERSION = "3"
-COVER_DATE_RESOLVER_VERSION = "1"
+COVER_DATE_RESOLVER_VERSION = "2"
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,10 @@ _ISO_DATE_RE = re.compile(r"^(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})$")
 _COVER_PAGE_LIMIT = 2
 _NO_TEXT_PREFIX = "no text segments recovered"
 _REPORT_DATE_LABELS = frozenset({"report date", "date of report"})
+_STANDALONE_AS_OF_PREFIX_CHARS = frozenset("\n\r.!?|([–—•\u2022\uf0b7")
+_OPENING_BRACKET_CLOSERS: dict[str, str] = {"(": ")", "[": "]"}
+_TRAILING_CLAUSE_COMMA_RE = re.compile(r"^\s*,\s*\S")
+_TRAILING_PROSE_WORDS_RE = re.compile(r"^[ \t]+[a-z][a-z']*\s+\S")
 _MONTH_LOOKUP: dict[str, int] = {
     "jan": 1,
     "january": 1,
@@ -180,12 +184,73 @@ def _normalize_date_label(label: str) -> str:
     return re.sub(r"\s+", " ", label.strip()).casefold()
 
 
+def _is_title_header_line(prev_line: str) -> bool:
+    """Return True when the last line of ``prev_line`` looks like a standalone title/header."""
+    header = prev_line.rsplit("\n", 1)[-1].rsplit("\r", 1)[-1].strip(" \t")
+    if not header or header[-1] in ":,;-":
+        return False
+    if header[-1] in ".!?":
+        return True
+    words = header.split()
+    if not words:
+        return False
+    if not (words[-1][0].isupper() or words[-1][0].isdigit()):
+        return False
+    return not any(len(word) > 3 and word.isalpha() and word.islower() for word in words)
+
+
+def _is_standalone_as_of_match(text: str, match: re.Match[str]) -> bool:
+    """Return True when an ``as of`` date appears in a standalone/header position, not mid-sentence prose."""
+    label_starts_upper = match.group("label")[:1].isupper()
+    prefix = text[: match.start()].rstrip(" \t")
+    closer: str | None = None
+    if prefix:
+        last = prefix[-1]
+        if last in "\n\r":
+            prev_line = prefix.rstrip()
+            if prev_line and not label_starts_upper and not _is_title_header_line(prev_line):
+                return False
+        elif last == ".":
+            if not label_starts_upper:
+                return False
+        elif last == "-":
+            if len(prefix) >= 2 and prefix[-2] not in " \t\n\r":
+                return False
+        elif last in _OPENING_BRACKET_CLOSERS:
+            before_open = prefix[:-1].rsplit("\n", 1)[-1].rsplit("\r", 1)[-1].strip(" \t")
+            if before_open and not label_starts_upper:
+                return False
+            closer = _OPENING_BRACKET_CLOSERS[last]
+        elif last not in _STANDALONE_AS_OF_PREFIX_CHARS:
+            return False
+
+    suffix = text[match.end() :]
+    if _TRAILING_CLAUSE_COMMA_RE.match(suffix) is not None:
+        return False
+
+    line_suffix = suffix.split("\n", 1)[0].split("\r", 1)[0]
+    if closer is not None:
+        stripped = line_suffix.lstrip(" \t")
+        if stripped.startswith(closer):
+            close_idx = len(line_suffix) - len(stripped) + 1
+            after_close = suffix[close_idx:]
+            if _TRAILING_CLAUSE_COMMA_RE.match(after_close) is not None:
+                return False
+            after_close_line = after_close.split("\n", 1)[0].split("\r", 1)[0].strip(" \t")
+            return not (
+                after_close_line and (not label_starts_upper or after_close_line[0].islower())
+            )
+
+    return _TRAILING_PROSE_WORDS_RE.match(line_suffix) is None
+
+
 def extract_printed_as_of(text: str) -> str | None:
     """Return an ISO calendar date from labeled as-of/report text, if unambiguous."""
     if not text.strip():
         return None
     report_dates: set[str] = set()
-    as_of_dates: set[str] = set()
+    standalone_as_of_dates: set[str] = set()
+    all_as_of_dates: set[str] = set()
 
     for match in _PRINTED_AS_OF_ISO.finditer(text):
         valid = _parse_iso_date(match.group("iso"))
@@ -195,7 +260,9 @@ def extract_printed_as_of(text: str) -> str | None:
         if label in _REPORT_DATE_LABELS:
             report_dates.add(valid)
         else:
-            as_of_dates.add(valid)
+            all_as_of_dates.add(valid)
+            if _is_standalone_as_of_match(text, match):
+                standalone_as_of_dates.add(valid)
 
     for match in _PRINTED_AS_OF_NAMED.finditer(text):
         month_name = match.group("month") or match.group("month2")
@@ -213,12 +280,14 @@ def extract_printed_as_of(text: str) -> str | None:
         if label in _REPORT_DATE_LABELS:
             report_dates.add(valid)
         else:
-            as_of_dates.add(valid)
+            all_as_of_dates.add(valid)
+            if _is_standalone_as_of_match(text, match):
+                standalone_as_of_dates.add(valid)
 
     if report_dates:
         return next(iter(report_dates)) if len(report_dates) == 1 else None
-    if len(as_of_dates) == 1:
-        return next(iter(as_of_dates))
+    if len(standalone_as_of_dates) == 1 and all_as_of_dates == standalone_as_of_dates:
+        return next(iter(standalone_as_of_dates))
     return None
 
 
