@@ -413,16 +413,22 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
     return validated
 
 
+def _statement_variable_ids(statement: dict[str, Any]) -> set[str]:
+    return {
+        vid
+        for fact in statement.get("facts", ())
+        if isinstance((vid := fact.get("variable_id")), str) and vid
+    }
+
+
 def _candidates_after_explicit_replacement(
     candidates: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Drop statements explicitly replaced by another candidate in the same bucket."""
     statements_by_variable: dict[str, set[int]] = {}
     for index, statement in enumerate(candidates):
-        for fact in statement.get("facts", ()):
-            variable_id = fact.get("variable_id")
-            if isinstance(variable_id, str) and variable_id:
-                statements_by_variable.setdefault(variable_id, set()).add(index)
+        for variable_id in _statement_variable_ids(statement):
+            statements_by_variable.setdefault(variable_id, set()).add(index)
 
     replaced: set[int] = set()
     for index, statement in enumerate(candidates):
