@@ -81,3 +81,17 @@ def test_parse_deliberate_break_spec_skips_apostrophe_prose_before_explicit_mark
     )
     assert spec.test_file == "tests/test_extract_folder.py"
     assert spec.break_file == "src/manager_mosaic/documents.py"
+
+
+def test_parse_deliberate_break_spec_fallback_reads_named_test_with_function() -> None:
+    body = """\
+### Acceptance Criteria
+
+- [ ] Named test: `tests/test_example.py` with `test_example`
+- [ ] Deliberate-break: revert `scripts/example.py`
+"""
+    spec = parse_deliberate_break_spec(body)
+    assert spec is not None
+    assert spec.test_id == "tests/test_example.py::test_example"
+    assert spec.test_file == "tests/test_example.py"
+    assert spec.break_file == "scripts/example.py"
