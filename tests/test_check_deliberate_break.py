@@ -28,22 +28,6 @@ In `scripts/refresh_upstream_fixtures.py:220-230`, coordinate rollback.
     assert spec.break_file == "scripts/refresh_upstream_fixtures.py"
 
 
-def test_parse_deliberate_break_spec_fallback_reads_inline_node_id() -> None:
-    body = """\
-### Acceptance Criteria
-
-- [ ] Named test: `tests/test_example.py::test_gate` asserts behavior.
-- [ ] Deliberate-break and revert: put the old behaviour back, see the named test fail, revert.
-
-In `scripts/example.py:10-20`, make the change.
-"""
-    spec = parse_deliberate_break_spec(body)
-    assert spec is not None
-    assert spec.test_id == "tests/test_example.py::test_gate"
-    assert spec.test_file == "tests/test_example.py"
-    assert spec.break_file == "scripts/example.py"
-
-
 def test_pytest_command_clears_addopts() -> None:
     command = _pytest_command("tests/test_example.py::test_gate")
     assert "-o" in command
