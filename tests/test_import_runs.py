@@ -507,10 +507,47 @@ def test_candidates_after_explicit_replacement_drops_superseded_statement(
         "document_id": low_doc,
         "facts": replacement_facts,
     }
+    untargeted_statement = {
+        "document_id": "document:mmm-untargeted-id",
+        "facts": [{"variable_id": _make_var_id("untargeted")}],
+    }
     remaining = _candidates_after_explicit_replacement(
-        [superseded_statement, replacement_statement]
+        [superseded_statement, replacement_statement, untargeted_statement]
     )
-    assert remaining == [replacement_statement]
+    assert remaining == [replacement_statement, untargeted_statement]
+
+
+def test_ambiguous_supersedes_link_uses_document_id_tiebreak(tmp_path: Path) -> None:
+    """A link naming a variable_id held by two statements is ignored; document_id decides."""
+    shared_var = _make_var_id("ambiguous-shared")
+    runs: list[Path] = []
+    doc_ids: list[str] = []
+    for name, value, spec_extra in (
+        ("ambiguous_a", 0.017, {"variable_id": shared_var}),
+        ("ambiguous_b", 0.016, {"variable_id": shared_var}),
+        ("ambiguous_linker", 0.0155, {"supersedes_variable_id": shared_var}),
+    ):
+        run_dir, sha, _ = _build_run_folder(
+            tmp_path,
+            name=name,
+            producer="stranske/Doc-Lineage",
+            source_filename=f"{name}.pdf",
+            source_bytes=name.encode(),
+            fact_specs=[{"value": value, "as_of": "2025-01-23", **spec_extra}],
+        )
+        runs.append(run_dir)
+        doc_ids.append(f"document:{sha}")
+
+    combined = [fact for run_dir in runs for fact in load_fact_file(run_dir)]
+    candidates = [
+        {"document_id": doc_id, "facts": [fact]}
+        for doc_id, fact in zip(doc_ids, combined, strict=True)
+    ]
+    assert _candidates_after_explicit_replacement(candidates) == candidates
+
+    grouped = latest_statements(combined)
+    winner = grouped[(FUND_REF, "fees.management_fee_rate")]["stranske/Doc-Lineage"]
+    assert winner["document_id"] == max(doc_ids)
 
 
 def test_latest_statements_explicit_replacement_beats_document_id_tiebreak(

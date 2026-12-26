@@ -434,10 +434,16 @@ def _candidates_after_explicit_replacement(
     for index, statement in enumerate(candidates):
         for fact in statement.get("facts", ()):
             link = fact.get("supersedes_variable_id")
-            if isinstance(link, str) and link in statements_by_variable:
-                replaced.update(statements_by_variable[link] - {index})
+            if not isinstance(link, str):
+                continue
+            # Honor a link only when it names exactly one other statement; an
+            # ambiguous link falls through to the (as_of, document_id) selection.
+            targets = statements_by_variable.get(link, set()) - {index}
+            if len(targets) == 1:
+                replaced.update(targets)
 
     remaining = [statement for index, statement in enumerate(candidates) if index not in replaced]
+    # A replacement cycle removes every candidate; fall back to the tie-break.
     return remaining or list(candidates)
 
 
