@@ -28,7 +28,7 @@ In `scripts/refresh_upstream_fixtures.py:220-230`, coordinate rollback.
     assert spec.break_file == "scripts/refresh_upstream_fixtures.py"
 
 
-def test_parse_deliberate_break_spec_fallback_rejects_inline_node_id_issue_281() -> None:
+def test_parse_deliberate_break_spec_fallback_reads_inline_node_id() -> None:
     body = """\
 ### Acceptance Criteria
 
@@ -38,7 +38,10 @@ def test_parse_deliberate_break_spec_fallback_rejects_inline_node_id_issue_281()
 In `scripts/example.py:10-20`, make the change.
 """
     spec = parse_deliberate_break_spec(body)
-    assert spec is None
+    assert spec is not None
+    assert spec.test_id == "tests/test_example.py::test_gate"
+    assert spec.test_file == "tests/test_example.py"
+    assert spec.break_file == "scripts/example.py"
 
 
 def test_pytest_command_clears_addopts() -> None:
