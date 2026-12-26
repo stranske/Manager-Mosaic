@@ -21,7 +21,7 @@ from manager_mosaic.extract_folder import (
     _NoPdfsFoundError,
     extract_folder,
 )
-from manager_mosaic.importer import _values_differ
+from manager_mosaic.importer import _latest_distinct_statements, _values_differ
 
 _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
@@ -120,9 +120,8 @@ def _latest_by_producer(
 ) -> dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
     """Split each producer's statements into ``(shown, hidden)`` as the importer does.
 
-    Shown statements are the producer's latest-date statements with distinct values, so
-    same-date disagreements stay visible. Older statements and agreeing same-date copies
-    are hidden behind the last ``document_id``.
+    Shown statements have distinct values at the latest date after explicit replacements.
+    Replaced statements, older statements, and agreeing same-date copies are hidden.
     """
     by_producer: dict[str, list[dict[str, Any]]] = {}
     for statement in statements:
@@ -130,15 +129,7 @@ def _latest_by_producer(
     result: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for producer in sorted(by_producer):
         candidates = by_producer[producer]
-        latest_as_of = max(stmt["as_of"] for stmt in candidates)
-        shown: list[dict[str, Any]] = []
-        for statement in sorted(
-            (stmt for stmt in candidates if stmt["as_of"] == latest_as_of),
-            key=lambda stmt: stmt["document_id"],
-            reverse=True,
-        ):
-            if all(_statements_differ(statement, kept) for kept in shown):
-                shown.append(statement)
+        shown = _latest_distinct_statements(candidates, differ=_statements_differ)
         hidden = [stmt for stmt in candidates if not any(stmt is kept for kept in shown)]
         result[producer] = (shown, hidden)
     return result
@@ -336,6 +327,7 @@ def run_manager(
                     "producer": producer or sub,
                     "as_of": str(first.get("as_of", record["as_of"])),
                     "document_id": str(first.get("document_id", "")),
+                    "facts": fee_facts,
                     "values": [fact.get("value") for fact in fee_facts],
                 }
             )
