@@ -1,6 +1,7 @@
 """Regression checks for the consumer-owned model pins."""
 
 import json
+import subprocess
 from pathlib import Path
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "llm_slots.json"
@@ -50,3 +51,17 @@ def test_config_has_no_unmarked_claude_sonnet_5_5_mentions() -> None:
     assert (
         not unmarked_mentions
     ), f"Unmarked claude-sonnet-5-5 mentions on lines {unmarked_mentions}"
+
+
+def test_grep_finds_no_unmarked_claude_sonnet_5_5_in_llm_slots() -> None:
+    """Mirror acceptance: grep -nF 'claude-sonnet-5-5' config/llm_slots.json."""
+    completed = subprocess.run(
+        ["grep", "-nF", "claude-sonnet-5-5", str(CONFIG_PATH)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    unmarked = [
+        line for line in completed.stdout.splitlines() if "model-pin: not-a-pin" not in line
+    ]
+    assert not unmarked, f"grep reported unmarked claude-sonnet-5-5 lines: {unmarked}"
