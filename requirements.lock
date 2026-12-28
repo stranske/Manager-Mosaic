@@ -12,7 +12,7 @@ click==8.5.1
     # via black
 colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
-coverage==7.18.0
+coverage==7.18.1
     # via pytest-cov
 iniconfig==2.3.1
     # via pytest
@@ -37,13 +37,13 @@ pathspec==1.1.1
     # via
     #   black
     #   mypy
-platformdirs==4.14.9
+platformdirs==4.16.0
     # via black
 pluggy==1.7.0
     # via
     #   pytest
     #   pytest-cov
-pygments==2.21.0
+pygments==2.21.1
     # via pytest
 pytest==9.2.0
     # via
@@ -53,14 +53,14 @@ pytest-cov==7.1.0
     # via manager-mosaic (pyproject.toml)
 pytokens==0.4.1
     # via black
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via manager-mosaic (pyproject.toml)
 referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
     #   types-jsonschema
-rpds-py==2026.9.1
+rpds-py==2026.12.2
     # via
     #   jsonschema
     #   referencing
