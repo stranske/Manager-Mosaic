@@ -14,7 +14,6 @@ _GATE_LINT_RUFF_ARGS = ("check", "--extend-exclude", ".workflows-lib", ".")
 AUTOMATION_FILES = (
     "scripts/check_deliberate_break.py",
     "scripts/langchain/issue_pr_context.py",
-    "scripts/langchain/progress_reviewer.py",
     "scripts/ledger_validate.py",
     "scripts/runner_lib/core.py",
     "scripts/sync_status_file_ignores.py",
@@ -26,7 +25,6 @@ AUTOMATION_FILES = (
 _SYNC_PR_226_MIXEDCASE_EXCEPT_ALIASES: tuple[tuple[str, str], ...] = (
     ("scripts/check_deliberate_break.py", "_subpsubpImpoOSEr_ERRORS"),
     ("scripts/langchain/issue_pr_context.py", "_binaUnicUnicValu_ERRORS"),
-    ("scripts/langchain/progress_reviewer.py", "_jsonVali_ERRORS"),
     ("scripts/ledger_validate.py", "_subpsubp_ERRORS"),
     ("scripts/runner_lib/core.py", "_binaUnicValujson_ERRORS"),
     ("scripts/sync_status_file_ignores.py", "_binaValu_ERRORS"),
