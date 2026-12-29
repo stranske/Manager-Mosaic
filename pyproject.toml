@@ -33,7 +33,7 @@ dev = [
     "ruff==0.17.8",
     "mypy==2.5.0",
     "black==26.12.0",
-    "types-jsonschema==4.26.0.20261006",
+    "types-jsonschema==4.26.0.20261224",
     "PyYAML",
 ]
 
