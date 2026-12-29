@@ -4,6 +4,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from tools.llm_registry import load_model_registry, registry_entry_for
+
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "llm_slots.json"
 
 
@@ -21,6 +23,17 @@ def test_anthropic_slot_pins_claude_sonnet_5_6() -> None:
 
     assert slot["provider"] == "anthropic"
     assert slot["model"] == "claude-sonnet-5-6"
+
+
+def test_anthropic_slot_pin_resolves_in_model_registry() -> None:
+    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    slot = config["slots"][1]
+    registry = load_model_registry()
+
+    entry = registry_entry_for(slot["provider"], slot["model"], registry=registry)
+    assert entry is not None
+    assert entry.lifecycle == "current"
+    assert not entry.blocked
 
 
 def test_no_slot_pins_gpt_5_4() -> None:
