@@ -574,16 +574,6 @@ def test_offline_smoke_run_smoke_uses_bundle_install_note_for_all_routes(
     monkeypatch.setattr(offline_smoke, "_run", fake_run)
 
     current_note = INSTALL_NOTE.read_text(encoding="utf-8")
-    good_bundle, _ = _write_synthetic_offline_zips(tmp_path / "good", current_note)
-    assert offline_smoke.main(["--bundle", str(good_bundle)]) == 0
-    good_out = capsys.readouterr().out
-    for route in ("P", "A", "B"):
-        assert f"route {route} pass: {offline_smoke.EXPECTED_LINE}" in good_out
-        assert (
-            f"route {route} distinct-funds pass: {offline_smoke.EXPECTED_DISTINCT_FUNDS_LINE}"
-            in good_out
-        )
-
     unmapped_note = current_note.replace(' --fund-map "<fund map>"', "")
     bad_bundle, _ = _write_synthetic_offline_zips(tmp_path / "bad", unmapped_note)
     assert offline_smoke.main(["--bundle", str(bad_bundle)]) == 1
@@ -591,3 +581,17 @@ def test_offline_smoke_run_smoke_uses_bundle_install_note_for_all_routes(
     for route in ("P", "A", "B"):
         assert f"route {route} pass: {offline_smoke.EXPECTED_LINE}" in bad_out
         assert f"route {route} distinct-funds FAIL: {offline_smoke.EXPECTED_LINE}" in bad_out
+
+    good_bundle, _ = _write_synthetic_offline_zips(tmp_path / "good", current_note)
+    assert offline_smoke.main(["--bundle", str(good_bundle)]) == 0
+    good_out = capsys.readouterr().out
+    expected_distinct_line = (
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; "
+        "PDFs scanned: 3; "
+        "skipped without a text layer: 1"
+    )
+    assert expected_distinct_line == offline_smoke.EXPECTED_DISTINCT_FUNDS_LINE
+    for route in ("P", "A", "B"):
+        assert f"route {route} pass: {offline_smoke.EXPECTED_LINE}" in good_out
+        assert f"route {route} distinct-funds pass: {expected_distinct_line}" in good_out
