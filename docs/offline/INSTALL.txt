@@ -17,8 +17,17 @@ In the commands:
   <unzipped>        the folder you unzipped the zip into
   <folder>          a working folder of your choice, for example in the synced library
   <manager folder>  one folder holding one manager's PDFs
+  <fund map>        a JSON file mapping each fund name to filename or subfolder fragments
+                    (matched in order, case-insensitively, so list longer fragments first when
+                    fund names share a prefix) so PDFs from different funds are not compared
+                    as one fund, for example:
+                    {"funds": [{"fund": "Alpha Fund", "match": ["alpha"]}, {"fund": "Beta Fund", "match": ["beta"]}]}
 
 The first run reads PDFs only and writes only under the folder given to --output.
+Without --fund-map, every PDF in <manager folder> is counted as one fund, so scanning a
+multi-fund manager folder without it can report different funds' fees as a same-fund
+disagreement. List every fund in <manager folder> in <fund map>; only omit
+--fund-map "<fund map>" when <manager folder> holds a single fund.
 
 
 Route P (portable, try this first)
@@ -27,7 +36,7 @@ Route P (portable, try this first)
 P1. Unzip mosaic-portable-{python_tag}-win_amd64.zip into <unzipped>.
 P2. Run one scan of one manager folder. Nothing is installed:
 
-    > "<unzipped>\portable\python\python.exe" -m manager_mosaic.run --scan "<manager folder>" --output "<folder>\scan-out"
+    > "<unzipped>\portable\python\python.exe" -m manager_mosaic.run --scan "<manager folder>" --output "<folder>\scan-out" --fund-map "<fund map>"
 
 P3. If Windows refuses to start python.exe, copy the message as text and continue with
     Route A or Route B below. Otherwise go to step 5.
@@ -72,7 +81,7 @@ Unzip mosaic-offline-{python_tag}-win_amd64.zip into <unzipped>.
 
 4. Run one scan of one manager folder:
 
-    > "<mosaic python>" -m manager_mosaic.run --scan "<manager folder>" --output "<folder>\scan-out"
+    > "<mosaic python>" -m manager_mosaic.run --scan "<manager folder>" --output "<folder>\scan-out" --fund-map "<fund map>"
 
 
 5. What to send back
