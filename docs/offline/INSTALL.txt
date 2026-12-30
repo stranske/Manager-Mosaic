@@ -18,8 +18,10 @@ In the commands:
   <folder>          a working folder of your choice, for example in the synced library
   <manager folder>  one folder holding one manager's PDFs
   <fund map>        a JSON file mapping each fund name to filename or subfolder fragments
-                    so PDFs from different funds are not compared as one fund, for example:
-                    {"funds": [{"fund": "Fund I", "match": ["fund-i"]}, {"fund": "Fund II", "match": ["fund-ii"]}]}
+                    (matched in order, case-insensitively, so list longer fragments first when
+                    fund names share a prefix) so PDFs from different funds are not compared
+                    as one fund, for example:
+                    {"funds": [{"fund": "Alpha Fund", "match": ["alpha"]}, {"fund": "Beta Fund", "match": ["beta"]}]}
 
 The first run reads PDFs only and writes only under the folder given to --output.
 Without --fund-map, every PDF in <manager folder> is counted as one fund, so scanning a

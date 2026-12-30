@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from manager_mosaic import documents as documents_module
 from manager_mosaic import extract_folder as extract_folder_module
 from manager_mosaic import run as run_module
 from manager_mosaic.documents import WORKER_VERSION
@@ -114,7 +115,9 @@ def test_first_failing_package_names_the_package_or_unknown() -> None:
     assert find("error: Filename too long\n") == "unknown"
 
 
-def test_report_pip_failure_prints_last_20_lines_and_package(capsys) -> None:
+def test_report_pip_failure_prints_last_20_lines_and_package(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     output = "".join(f"line {n}\n" for n in range(30)) + "Failed building wheel for numpy\n"
     completed = subprocess.CompletedProcess(["pip"], 1, stdout=output, stderr="")
     build_offline_bundle._report_pip_failure("pip wheel", completed)
@@ -476,3 +479,115 @@ def test_offline_smoke_main_fails_when_distinct_funds_report_disagreement(
     assert "route P distinct-funds FAIL:" in out
     assert "route A distinct-funds pass:" in out
     assert "route B distinct-funds pass:" in out
+
+
+def test_install_note_fund_map_example_separates_its_own_funds(tmp_path: Path) -> None:
+    """The JSON fund-map example in INSTALL.txt must be valid and keep its own funds distinct."""
+    note_text = INSTALL_NOTE.read_text(encoding="utf-8")
+    json_lines = [
+        line.strip() for line in note_text.splitlines() if line.strip().startswith('{"funds":')
+    ]
+    assert len(json_lines) == 1
+    fund_map_path = tmp_path / "example-fund-map.json"
+    fund_map_path.write_text(json_lines[0] + "\n", encoding="utf-8")
+
+    fund_map = documents_module.load_fund_map(fund_map_path)
+    assert fund_map is not None
+    entries = fund_map["funds"]
+    assert len(entries) >= 2
+
+    resolved_refs: set[str] = set()
+    for entry in entries:
+        expected_name = entry["fund"]
+        expected_ref = f"fund:{documents_module.fund_slug(expected_name)}"
+        for fragment in entry["match"]:
+            fund_name, entity_ref, basis = documents_module.resolve_fund(
+                Path(f"memo-2025-02-26-{fragment}.pdf"),
+                "ExampleManager",
+                fund_map,
+            )
+            assert basis == "fund_map"
+            assert fund_name == expected_name
+            assert entity_ref == expected_ref
+            resolved_refs.add(entity_ref)
+
+    assert len(resolved_refs) == len(entries)
+
+
+def test_offline_smoke_scan_command_rejects_unrecognized_placeholder() -> None:
+    broken_note = INSTALL_NOTE.read_text(encoding="utf-8").replace("<fund map>", "<fund-map>")
+    with pytest.raises(ValueError, match="unrecognized placeholder"):
+        offline_smoke.scan_command(
+            "python",
+            Path("/tmp/mgr"),
+            Path("/tmp/out"),
+            Path("/tmp/map.json"),
+            route="P",
+            install_note=broken_note,
+        )
+
+
+def _write_synthetic_offline_zips(
+    root: Path, install_note_text: str, *, tag: str = "py314"
+) -> tuple[Path, Path]:
+    root.mkdir(parents=True, exist_ok=True)
+    rendered_note = build_offline_bundle.render_install_note(install_note_text, tag)
+    bundle = root / f"mosaic-offline-{tag}-win_amd64.zip"
+    portable = root / f"mosaic-portable-{tag}-win_amd64.zip"
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("INSTALL.txt", rendered_note)
+        archive.writestr("wheelhouse/placeholder.whl", b"")
+    with zipfile.ZipFile(portable, "w") as archive:
+        archive.writestr("INSTALL.txt", rendered_note)
+        archive.writestr("portable/python/python.exe", b"")
+    return bundle, portable
+
+
+def test_offline_smoke_run_smoke_uses_bundle_install_note_for_all_routes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """run_smoke must execute INSTALL.txt from each zip and fail when --fund-map is omitted."""
+    _install_fake_scan_worker(
+        monkeypatch,
+        {
+            "memo-2025-02-26-bpea-ix.pdf": [0.0155, 0.0135],
+            "nj-doi-2025-01-23-bpea-ix.pdf": [0.017],
+            "memo-2025-02-26-alpha.pdf": [0.0155, 0.0135],
+            "nj-doi-2025-01-23-beta.pdf": [0.017],
+        },
+        no_text_names={"blank.pdf"},
+    )
+
+    def fake_run(command: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        del env
+        if "manager_mosaic.run" in command:
+            module_idx = command.index("manager_mosaic.run")
+            exit_code = run_module.main(command[module_idx + 1 :])
+            captured = capsys.readouterr()
+            if exit_code != 0:
+                raise RuntimeError(f"scan failed ({exit_code}): {captured.err}")
+            return subprocess.CompletedProcess(command, 0, captured.out, captured.err)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(offline_smoke, "_run", fake_run)
+
+    current_note = INSTALL_NOTE.read_text(encoding="utf-8")
+    good_bundle, _ = _write_synthetic_offline_zips(tmp_path / "good", current_note)
+    assert offline_smoke.main(["--bundle", str(good_bundle)]) == 0
+    good_out = capsys.readouterr().out
+    for route in ("P", "A", "B"):
+        assert f"route {route} pass: {offline_smoke.EXPECTED_LINE}" in good_out
+        assert (
+            f"route {route} distinct-funds pass: {offline_smoke.EXPECTED_DISTINCT_FUNDS_LINE}"
+            in good_out
+        )
+
+    unmapped_note = current_note.replace(' --fund-map "<fund map>"', "")
+    bad_bundle, _ = _write_synthetic_offline_zips(tmp_path / "bad", unmapped_note)
+    assert offline_smoke.main(["--bundle", str(bad_bundle)]) == 1
+    bad_out = capsys.readouterr().out
+    for route in ("P", "A", "B"):
+        assert f"route {route} pass: {offline_smoke.EXPECTED_LINE}" in bad_out
+        assert f"route {route} distinct-funds FAIL: {offline_smoke.EXPECTED_LINE}" in bad_out

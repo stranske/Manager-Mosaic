@@ -232,6 +232,13 @@ def scan_command(
         "<fund map>": str(fund_map),
     }
     tokens = templates[route]
+    unreplaced = [
+        token for token in tokens[1:] if "<" in token and ">" in token and token not in replacements
+    ]
+    if unreplaced:
+        raise ValueError(
+            f"unrecognized placeholder in INSTALL.txt scan command for route {route}: {unreplaced}"
+        )
     return [python, *(replacements.get(token, token) for token in tokens[1:])]
 
 
