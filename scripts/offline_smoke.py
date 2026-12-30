@@ -5,8 +5,10 @@ Run on Windows after ``scripts/build_offline_bundle.py``::
     python scripts/offline_smoke.py --bundle dist/mosaic-offline-py314-win_amd64.zip
 
 Route A installs the wheelhouse into a fresh venv, route B installs it with ``--target`` into
-a fresh folder, and route P runs the portable zip's ``python.exe``. Each route runs one scan
-of a manager folder built from the two committed memos and must print ``EXPECTED_LINE``.
+a fresh folder, and route P runs the portable zip's ``python.exe``. Each route executes the
+scan command documented in the bundle's ``INSTALL.txt`` against both a same-fund folder
+(must print ``EXPECTED_LINE``) and a multi-fund folder whose documents belong to distinct
+funds (must print ``EXPECTED_DISTINCT_FUNDS_LINE``).
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +26,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+INSTALL_NOTE = REPO_ROOT / "docs" / "offline" / "INSTALL.txt"
 UPSTREAM = REPO_ROOT / "tests" / "fixtures" / "upstream"
 RI_PDF = UPSTREAM / "doc-lineage-real-documents" / "source" / "bpea-ix-staff-memo.pdf"
 NJ_PDF = UPSTREAM / "inv-man-intake-real-documents" / "source" / "nj-doi-2025-01-23-bpea-ix.pdf"
@@ -33,6 +37,13 @@ EXPECTED_LINE = (
     "PDFs scanned: 3; "
     "skipped without a text layer: 1"
 )
+EXPECTED_DISTINCT_FUNDS_LINE = (
+    "funds with a management fee stated in two or more documents: 0; "
+    "of those disagreeing: 0; "
+    "PDFs scanned: 3; "
+    "skipped without a text layer: 1"
+)
+_COMMAND_TOKEN_RE = re.compile(r'"([^"]*)"|(\S+)')
 
 # One page, no text layer.
 EMPTY_PDF = b"""%PDF-1.4
@@ -165,18 +176,63 @@ def route_b_commands(python: str, lib_dir: Path, wheelhouse: Path) -> list[list[
     ]
 
 
-def scan_command(python: str, manager_dir: Path, output_dir: Path, fund_map: Path) -> list[str]:
-    return [
-        python,
-        "-m",
-        "manager_mosaic.run",
-        "--scan",
-        str(manager_dir),
-        "--output",
-        str(output_dir),
-        "--fund-map",
-        str(fund_map),
-    ]
+def _tokenize_command(command: str) -> list[str]:
+    tokens: list[str] = []
+    for match in _COMMAND_TOKEN_RE.finditer(command):
+        quoted, bare = match.groups()
+        tokens.append(quoted if quoted is not None else bare)
+    return tokens
+
+
+def documented_scan_templates(install_note: str) -> dict[str, list[str]]:
+    """Return tokenized ``manager_mosaic.run --scan`` commands from ``INSTALL.txt`` by route."""
+    templates: dict[str, list[str]] = {}
+    for raw_line in install_note.splitlines():
+        stripped = raw_line.strip()
+        if not stripped.startswith(">"):
+            continue
+        tokens = _tokenize_command(stripped[1:].strip())
+        if "manager_mosaic.run" not in tokens or "--scan" not in tokens:
+            continue
+        exe = tokens[0]
+        if exe == "<mosaic python>":
+            for route in ("A", "B"):
+                if route in templates:
+                    raise ValueError(f"duplicate documented scan command for route {route}")
+                templates[route] = tokens
+        elif "portable" in exe.lower():
+            if "P" in templates:
+                raise ValueError("duplicate documented scan command for route P")
+            templates["P"] = tokens
+    missing = [route for route in ("P", "A", "B") if route not in templates]
+    if missing:
+        raise ValueError(f"INSTALL.txt missing documented scan command for routes: {missing}")
+    return templates
+
+
+def scan_command(
+    python: str,
+    manager_dir: Path,
+    output_dir: Path,
+    fund_map: Path,
+    *,
+    route: str = "P",
+    install_note: str | None = None,
+) -> list[str]:
+    """Build the scan command for ``route`` from the command documented in ``INSTALL.txt``."""
+    note_text = (
+        install_note if install_note is not None else INSTALL_NOTE.read_text(encoding="utf-8")
+    )
+    templates = documented_scan_templates(note_text)
+    if route not in templates:
+        raise ValueError(f"unknown route: {route!r}")
+    replacements = {
+        "<manager folder>": str(manager_dir),
+        "<folder>\\scan-out": str(output_dir),
+        "<fund map>": str(fund_map),
+    }
+    tokens = templates[route]
+    return [python, *(replacements.get(token, token) for token in tokens[1:])]
 
 
 def build_manager_folder(root: Path) -> tuple[Path, Path]:
@@ -191,6 +247,23 @@ def build_manager_folder(root: Path) -> tuple[Path, Path]:
     return manager_dir, fund_map
 
 
+def build_distinct_funds_folder(root: Path) -> tuple[Path, Path]:
+    manager_dir = root / "MultiFund"
+    manager_dir.mkdir(parents=True)
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26-alpha.pdf")
+    shutil.copy(NJ_PDF, manager_dir / "nj-doi-2025-01-23-beta.pdf")
+    (manager_dir / "blank.pdf").write_bytes(EMPTY_PDF)
+    fund_map = root / "distinct-fund-map.json"
+    payload = {
+        "funds": [
+            {"fund": "Alpha Fund", "match": ["alpha"]},
+            {"fund": "Beta Fund", "match": ["beta"]},
+        ]
+    }
+    fund_map.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    return manager_dir, fund_map
+
+
 def _run(command: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     completed = subprocess.run(command, capture_output=True, text=True, env=env, check=False)
     if completed.returncode != 0:
@@ -201,9 +274,28 @@ def _run(command: list[str], env: dict[str, str]) -> subprocess.CompletedProcess
     return completed
 
 
-def _scan(python: str, work: Path, inputs: tuple[Path, Path], env: dict[str, str]) -> str:
+def _scan(
+    python: str,
+    work: Path,
+    inputs: tuple[Path, Path],
+    env: dict[str, str],
+    *,
+    route: str,
+    install_note: str,
+    out_name: str = "scan-out",
+) -> str:
     manager_dir, fund_map = inputs
-    completed = _run(scan_command(python, manager_dir, work / "scan-out", fund_map), env)
+    completed = _run(
+        scan_command(
+            python,
+            manager_dir,
+            work / out_name,
+            fund_map,
+            route=route,
+            install_note=install_note,
+        ),
+        env,
+    )
     return completed.stdout.strip()
 
 
@@ -225,8 +317,10 @@ def run_smoke(bundle: Path, portable: Path, firewall: bool = False) -> dict[str,
     with tempfile.TemporaryDirectory(prefix="mosaic-offline-smoke-") as tmp:
         root = Path(tmp)
         inputs = build_manager_folder(root / "input")
+        distinct_inputs = build_distinct_funds_folder(root / "distinct")
         unzipped_p = _unzip(portable, root / "route-p" / "unzipped")
         portable_python = unzipped_p / "portable" / "python" / "python.exe"
+        install_note_p = (unzipped_p / "INSTALL.txt").read_text(encoding="utf-8")
         if firewall:
             if not can_connect(sys.executable, dict(os.environ)):
                 raise RuntimeError(
@@ -240,25 +334,63 @@ def run_smoke(bundle: Path, portable: Path, firewall: bool = False) -> dict[str,
             results["network"] = f"blocked: {PROBE_HOST[0]}:{PROBE_HOST[1]} unreachable"
 
         work = root / "route-a"
-        wheelhouse = _unzip(bundle, work / "unzipped") / "wheelhouse"
+        unzipped_a = _unzip(bundle, work / "unzipped")
+        wheelhouse = unzipped_a / "wheelhouse"
+        install_note_a = (unzipped_a / "INSTALL.txt").read_text(encoding="utf-8")
         env = smoke_env(root / "pip-cache-a")
         commands = route_a_commands(sys.executable, work / "mosaic-env", wheelhouse)
         for command in commands:
             _run(command, env)
         if firewall and can_connect(commands[1][0], dict(os.environ)):
             raise RuntimeError(f"{commands[1][0]} still reaches {PROBE_HOST} after the block")
-        results["A"] = _scan(commands[1][0], work, inputs, env)
+        results["A"] = _scan(
+            commands[1][0], work, inputs, env, route="A", install_note=install_note_a
+        )
+        results["A_distinct"] = _scan(
+            commands[1][0],
+            work,
+            distinct_inputs,
+            env,
+            route="A",
+            install_note=install_note_a,
+            out_name="scan-out-distinct",
+        )
 
         work = root / "route-b"
-        wheelhouse = _unzip(bundle, work / "unzipped") / "wheelhouse"
+        unzipped_b = _unzip(bundle, work / "unzipped")
+        wheelhouse = unzipped_b / "wheelhouse"
+        install_note_b = (unzipped_b / "INSTALL.txt").read_text(encoding="utf-8")
         lib_dir = work / "mosaic-lib"
         for command in route_b_commands(sys.executable, lib_dir, wheelhouse):
             _run(command, smoke_env(root / "pip-cache-b"))
         env = smoke_env(root / "pip-cache-b", {"PYTHONPATH": str(lib_dir)})
-        results["B"] = _scan(sys.executable, work, inputs, env)
+        results["B"] = _scan(
+            sys.executable, work, inputs, env, route="B", install_note=install_note_b
+        )
+        results["B_distinct"] = _scan(
+            sys.executable,
+            work,
+            distinct_inputs,
+            env,
+            route="B",
+            install_note=install_note_b,
+            out_name="scan-out-distinct",
+        )
 
         work = root / "route-p"
-        results["P"] = _scan(str(portable_python), work, inputs, smoke_env(root / "pip-cache-p"))
+        env_p = smoke_env(root / "pip-cache-p")
+        results["P"] = _scan(
+            str(portable_python), work, inputs, env_p, route="P", install_note=install_note_p
+        )
+        results["P_distinct"] = _scan(
+            str(portable_python),
+            work,
+            distinct_inputs,
+            env_p,
+            route="P",
+            install_note=install_note_p,
+            out_name="scan-out-distinct",
+        )
     return results
 
 
@@ -287,7 +419,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         results = run_smoke(bundle, portable, firewall=args.block_network)
-    except (RuntimeError, OSError) as exc:
+    except (RuntimeError, OSError, ValueError) as exc:
         print(f"smoke failed: {exc}")
         return 1
 
@@ -299,6 +431,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         status = "pass" if line == EXPECTED_LINE else "FAIL"
         failed = failed or status == "FAIL"
         print(f"route {route} {status}: {line}")
+        distinct_line = results[f"{route}_distinct"]
+        distinct_status = "pass" if distinct_line == EXPECTED_DISTINCT_FUNDS_LINE else "FAIL"
+        failed = failed or distinct_status == "FAIL"
+        print(f"route {route} distinct-funds {distinct_status}: {distinct_line}")
     return 1 if failed else 0
 
 
