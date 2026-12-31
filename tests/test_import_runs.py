@@ -1465,6 +1465,7 @@ def test_shared_variable_id_across_runs_statement_steps_is_rejected(
 
     with pytest.raises(FactFileError, match="duplicate variable_id") as error:
         import_runs([run_a, run_b], output_dir)
+    assert not output_dir.exists()
     error_text = str(error.value)
     assert shared_var in error_text
     assert "steps 0 and 1" in error_text
