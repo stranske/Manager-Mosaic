@@ -12,7 +12,12 @@ import pytest
 from manager_mosaic.discrepancy import FactRecord
 from manager_mosaic.importer import import_runs
 from manager_mosaic.periods import period_chronology_key
-from manager_mosaic.thesis import ThesisClaim, evaluate_claim
+from manager_mosaic.thesis import (
+    ExpectedPattern,
+    ThesisClaim,
+    ThesisClaimUnitMismatchError,
+    evaluate_claim,
+)
 
 
 def _irr_min_claim(*, threshold: float = 10.0) -> ThesisClaim:
@@ -35,6 +40,195 @@ def _irr_max_claim(*, threshold: float = 15.0) -> ThesisClaim:
         expected_pattern="max",
         threshold=threshold,
     )
+
+
+def _fee_rate_claim(
+    *,
+    expected_pattern: ExpectedPattern,
+    threshold: float,
+    unit: str | None = None,
+) -> ThesisClaim:
+    return ThesisClaim(
+        claim_id="fee-cap",
+        claim_text="Management fee bound",
+        entity_ref="fund-alpha",
+        fact_key="fees.management_fee_rate",
+        expected_pattern=expected_pattern,
+        threshold=threshold,
+        unit=unit,
+    )
+
+
+def _assert_declared_unit_mismatch(
+    claim: ThesisClaim,
+    fact: FactRecord,
+    *,
+    fact_unit_label: str,
+) -> None:
+    with pytest.raises(ThesisClaimUnitMismatchError) as exc_info:
+        evaluate_claim(claim, [fact])
+
+    err = exc_info.value
+    assert err.claim_id == claim.claim_id
+    assert err.claim_unit == claim.unit
+    assert fact.evidence_id in err.evidence_ids
+    assert claim.unit in str(err)
+    assert fact.evidence_id in str(err)
+    assert fact_unit_label in str(err)
+
+
+@pytest.mark.parametrize("expected_pattern", ["min", "max"])
+def test_evaluate_claim_rejects_latest_fact_whose_unit_differs_from_claim(
+    expected_pattern: ExpectedPattern,
+) -> None:
+    threshold = 0.02 if expected_pattern == "max" else 0.01
+    claim = _fee_rate_claim(
+        expected_pattern=expected_pattern,
+        threshold=threshold,
+        unit="ratio_per_year",
+    )
+    fact = FactRecord(
+        "fees.management_fee_rate",
+        "fund-alpha",
+        "2025Q1",
+        0.015,
+        "ev-percent",
+        unit="percent_per_year",
+    )
+    _assert_declared_unit_mismatch(
+        claim,
+        fact,
+        fact_unit_label="percent_per_year",
+    )
+
+
+@pytest.mark.parametrize("expected_pattern", ["min", "max"])
+def test_evaluate_claim_rejects_unitless_latest_fact_when_claim_declares_unit(
+    expected_pattern: ExpectedPattern,
+) -> None:
+    threshold = 0.02 if expected_pattern == "max" else 0.01
+    claim = _fee_rate_claim(
+        expected_pattern=expected_pattern,
+        threshold=threshold,
+        unit="ratio_per_year",
+    )
+    fact = FactRecord(
+        "fees.management_fee_rate",
+        "fund-alpha",
+        "2025Q1",
+        0.015,
+        "ev-unitless",
+    )
+    _assert_declared_unit_mismatch(claim, fact, fact_unit_label="unitless")
+
+
+@pytest.mark.parametrize(
+    ("period_a", "period_b"),
+    [
+        ("2025Q1", "2025Q1"),
+        ("as_of:2025-03-31", "as_of:2025-03-31"),
+    ],
+)
+def test_evaluate_claim_rejects_equivalent_fees_in_differing_units_without_rescaling(
+    period_a: str,
+    period_b: str,
+) -> None:
+    claim = _fee_rate_claim(expected_pattern="max", threshold=0.02)
+    ratio_fact = FactRecord(
+        "fees.management_fee_rate",
+        "fund-alpha",
+        period_a,
+        0.015,
+        "ev-ratio",
+        unit="ratio_per_year",
+    )
+    bps_fact = FactRecord(
+        "fees.management_fee_rate",
+        "fund-alpha",
+        period_b,
+        150.0,
+        "ev-bps",
+        unit="bps",
+    )
+
+    for facts in ((ratio_fact, bps_fact), (bps_fact, ratio_fact)):
+        with pytest.raises(ThesisClaimUnitMismatchError) as exc_info:
+            evaluate_claim(claim, list(facts))
+
+        err = exc_info.value
+        assert err.claim_id == claim.claim_id
+        assert err.claim_unit is None
+        assert err.evidence_ids == ("ev-bps", "ev-ratio")
+        assert "ratio_per_year" in str(err)
+        assert "bps" in str(err)
+
+
+def test_evaluate_claim_rejects_unitless_latest_cohort_mixed_with_declared_unit() -> None:
+    claim = _fee_rate_claim(expected_pattern="max", threshold=0.02)
+    facts = [
+        FactRecord(
+            "fees.management_fee_rate",
+            "fund-alpha",
+            "2025Q1",
+            0.015,
+            "ev-ratio",
+            unit="ratio_per_year",
+        ),
+        FactRecord(
+            "fees.management_fee_rate",
+            "fund-alpha",
+            "2025Q1",
+            0.015,
+            "ev-unitless",
+        ),
+    ]
+
+    with pytest.raises(ThesisClaimUnitMismatchError) as exc_info:
+        evaluate_claim(claim, facts)
+
+    err = exc_info.value
+    assert err.evidence_ids == ("ev-ratio", "ev-unitless")
+    assert "unitless" in str(err)
+    assert "ratio_per_year" in str(err)
+
+
+def test_evaluate_claim_ignores_older_period_with_different_unit() -> None:
+    claim = _fee_rate_claim(
+        expected_pattern="max",
+        threshold=0.02,
+        unit="ratio_per_year",
+    )
+    facts = [
+        FactRecord(
+            "fees.management_fee_rate",
+            "fund-alpha",
+            "2024Q4",
+            150.0,
+            "ev-old-bps",
+            unit="bps",
+        ),
+        FactRecord(
+            "fees.management_fee_rate",
+            "fund-alpha",
+            "2025Q1",
+            0.015,
+            "ev-low",
+            unit="ratio_per_year",
+        ),
+        FactRecord(
+            "fees.management_fee_rate",
+            "fund-alpha",
+            "2025Q1",
+            0.025,
+            "ev-high",
+            unit="ratio_per_year",
+        ),
+    ]
+
+    check = evaluate_claim(claim, facts)
+
+    assert check.verdict == "at_risk"
+    assert check.evidence_ids == ("ev-high", "ev-low")
 
 
 def test_evaluate_claim_marks_contradicted_when_irr_below_min_threshold() -> None:
@@ -583,3 +777,16 @@ def test_thesis_claim_rejects_boolean_threshold(threshold: bool) -> None:
         claim = _irr_min_claim(threshold=control)
         assert claim.threshold == control
         assert type(claim.threshold) is type(control)
+
+
+def test_thesis_claim_rejects_blank_unit() -> None:
+    with pytest.raises(ValueError, match=r"unit must be a non-empty string when provided"):
+        ThesisClaim(
+            claim_id="fee-cap",
+            claim_text="Management fee bound",
+            entity_ref="fund-alpha",
+            fact_key="fees.management_fee_rate",
+            expected_pattern="max",
+            threshold=0.02,
+            unit="  ",
+        )
