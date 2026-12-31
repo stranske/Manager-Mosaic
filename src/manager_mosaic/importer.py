@@ -323,6 +323,11 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
                 )
             )
 
+        if ontology_key == "fees.management_fee_rate" and isinstance(evidence, dict):
+            page_violation = _pdf_fee_locator_page_violation(evidence)
+            if page_violation:
+                raise FactFileError(_format_fact_error(facts_path, variable_id, page_violation))
+
         violations = validate_evidence_object(evidence)
         if violations:
             raise FactFileError(
@@ -337,10 +342,6 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
             raise FactFileError(
                 _format_fact_error(facts_path, variable_id, "evidence must be a JSON object")
             )
-
-        page_violation = _pdf_fee_locator_page_violation(evidence)
-        if page_violation:
-            raise FactFileError(_format_fact_error(facts_path, variable_id, page_violation))
 
         evidence_entity_ref = evidence.get("entity_ref")
         if evidence_entity_ref is not None and evidence_entity_ref != entity_ref:

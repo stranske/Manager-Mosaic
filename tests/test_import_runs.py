@@ -241,6 +241,65 @@ def test_fee_evidence_locator_without_page_is_refused(
     assert not out_dir.exists()
 
 
+@pytest.mark.parametrize(
+    "invalid_page",
+    [True, -1, 1.5, "2"],
+    ids=["boolean", "negative", "fractional", "string"],
+)
+def test_fee_evidence_invalid_locator_page_is_refused(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    invalid_page: object,
+) -> None:
+    bad_var_id = _make_var_id(f"invalid_page_{invalid_page!r}")
+    source_bytes = b"invalid-locator-page-bytes"
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name=f"invalid_page_{invalid_page!r}",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=source_bytes,
+        fact_specs=[
+            {
+                "variable_id": bad_var_id,
+                "value": 0.015,
+                "as_of": "2024-06-30",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:bad_page",
+                    "fact_ref": bad_var_id,
+                    "source_id": source_sha,
+                    "method": "text",
+                    "excerpt": "Management fee excerpt",
+                    "locator": {"page": invalid_page, "order": 17},
+                },
+            }
+        ],
+    )
+    assert facts[0]["variable_id"] == bad_var_id
+    out_dir = tmp_path / "out"
+    facts_path = run_dir / "facts.json"
+    expected_fragment = "locator.page"
+
+    with pytest.raises(FactFileError) as exc_info:
+        load_fact_file(run_dir)
+    error_text = str(exc_info.value)
+    assert str(facts_path) in error_text
+    assert bad_var_id in error_text
+    assert expected_fragment in error_text
+    assert f"locator.page={invalid_page!r}" in error_text
+
+    rc = main([str(run_dir), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert str(facts_path) in captured.err
+    assert bad_var_id in captured.err
+    assert expected_fragment in captured.err
+    assert f"locator.page={invalid_page!r}" in captured.err
+    assert not out_dir.exists()
+
+
 def test_single_producer_reference_run_is_uncorroborated(tmp_path: Path) -> None:
     run_dir = UPSTREAM_DIR / "inv-man-intake"
     payload = json.loads((run_dir / "facts.json").read_text(encoding="utf-8"))
