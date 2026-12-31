@@ -1341,6 +1341,22 @@
       "probe_name": "test_iter_producer_errors_matches_collect_errors_producer_rows"
     },
     {
+      "source": "src/manager_mosaic/scan.py:format_run_document_error_stderr",
+      "classification": "already-correct",
+      "rule": "Formats one mosaic-run stderr line for a producer-scoped document error using path, producer, status or stage, and message.",
+      "issues": [
+        311
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Shared scan/run producer error helpers (#311): outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_format_run_document_error_stderr"
+    },
+    {
       "source": "src/manager_mosaic/scan.py:iter_producer_errors",
       "classification": "already-correct",
       "rule": "Yields (producer, status, message) for each producer in a scan error state from producers metadata.",

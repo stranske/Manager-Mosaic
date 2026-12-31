@@ -861,6 +861,24 @@ def test_scan_default_output_is_mosaic_scan_run_in_cwd(
     assert str(expected_detail) in captured.err
 
 
+def test_format_run_document_error_stderr() -> None:
+    error = {
+        "sha256": "a" * 64,
+        "paths": ["letter.pdf"],
+        "producer": "dl",
+        "status": "error",
+        "message": "dl parse error",
+    }
+    assert scan.format_run_document_error_stderr(error) == "letter.pdf: dl error: dl parse error"
+    assert scan.format_run_document_error_stderr({"producer": ""}) is None
+    assert (
+        scan.format_run_document_error_stderr(
+            {"producer": "imi", "sha256": "b" * 64, "stage": "extract"}
+        )
+        == f"{'b' * 64}: imi extract: extract"
+    )
+
+
 def test_iter_producer_errors_matches_collect_errors_producer_rows() -> None:
     entity_ref = "fund:alpha"
     producers_meta = {
