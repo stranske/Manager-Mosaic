@@ -316,7 +316,10 @@ def test_unreadable_result_json_is_a_document_error(
 ) -> None:
     argv, out_dir = completed_two_fund_run
     result_path = out_dir / "documents" / RI_SHA / "result.json"
-    result_path.write_text("{invalid", encoding="utf-8")
+    invalid_result = "{invalid"
+    result_path.write_text(invalid_result, encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError) as decode_error:
+        json.loads(invalid_result)
 
     def noop_extract_folder(*_: object, **__: object) -> dict[str, int]:
         return {"documents": 2, "no_text_layer": 0}
@@ -331,7 +334,7 @@ def test_unreadable_result_json_is_a_document_error(
     assert summary["document_errors"]
     [read_error] = [row for row in summary["document_errors"] if row.get("stage") == "read_facts"]
     assert read_error["sha256"] == RI_SHA
-    assert "invalid" in read_error["message"]
+    assert read_error["message"] == str(decode_error.value)
 
 
 @pytest.mark.parametrize("failed_status", ["error", "entity_ref_mismatch"])
