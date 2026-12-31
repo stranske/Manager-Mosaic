@@ -224,6 +224,52 @@ def test_altered_unit_is_refused(
     assert not out_dir.exists()
 
 
+@pytest.mark.parametrize(
+    "defect",
+    [
+        pytest.param("remove_locator", id="remove_locator"),
+        pytest.param("remove_page", id="remove_page"),
+    ],
+)
+def test_missing_evidence_locator_page_is_refused(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    defect: str,
+) -> None:
+    copied_run = tmp_path / "doc-lineage-real-documents"
+    shutil.copytree(UPSTREAM_DIR / "doc-lineage-real-documents", copied_run)
+    inv_run = UPSTREAM_DIR / "inv-man-intake-real-documents"
+
+    facts_path = copied_run / "facts.json"
+    payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    first_evidence = payload["facts"][0]["evidence"]
+    variable_id = payload["facts"][0]["variable_id"]
+    if defect == "remove_locator":
+        first_evidence.pop("locator", None)
+    else:
+        locator = first_evidence["locator"]
+        locator.pop("page", None)
+        assert "order" in locator
+    facts_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    expected_fragment = "locator.page"
+
+    with pytest.raises(FactFileError) as exc_info:
+        import_runs([copied_run, inv_run], out_dir)
+    error_text = str(exc_info.value)
+    assert variable_id in error_text
+    assert expected_fragment in error_text
+    assert not out_dir.exists()
+
+    rc = main([str(copied_run), str(inv_run), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert variable_id in captured.err
+    assert expected_fragment in captured.err
+    assert not out_dir.exists()
+
+
 def test_committed_fact_files_match_their_pins() -> None:
     pins_payload = json.loads(PINS_PATH.read_text(encoding="utf-8"))
     pins = pins_payload["pins"]

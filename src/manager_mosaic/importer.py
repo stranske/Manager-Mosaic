@@ -81,6 +81,17 @@ def _format_fact_error(facts_path: Path | str, variable_id: Any, message: str) -
     return f"{facts_path} (variable_id={var_label}): {message}"
 
 
+def _pdf_fee_locator_page_violation(evidence: dict[str, Any]) -> str | None:
+    """Return an error message when PDF fee evidence lacks a valid zero-based locator.page."""
+    locator = evidence.get("locator")
+    if not isinstance(locator, dict) or "page" not in locator:
+        return "fact-set evidence requires a zero-based locator.page (got locator.page=<missing>)"
+    page = locator["page"]
+    if isinstance(page, bool) or not isinstance(page, int) or page < 0:
+        return f"fact-set evidence requires a zero-based locator.page (got locator.page={page!r})"
+    return None
+
+
 def _validate_statement_steps(
     bucket: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -311,6 +322,11 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
                     f"evidence.fact_ref {evidence.get('fact_ref')!r} differs from variable_id",
                 )
             )
+
+        if ontology_key == "fees.management_fee_rate" and isinstance(evidence, dict):
+            page_violation = _pdf_fee_locator_page_violation(evidence)
+            if page_violation:
+                raise FactFileError(_format_fact_error(facts_path, variable_id, page_violation))
 
         violations = validate_evidence_object(evidence)
         if violations:
