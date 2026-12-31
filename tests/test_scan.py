@@ -877,6 +877,23 @@ def test_format_run_document_error_stderr() -> None:
         )
         == f"{'b' * 64}: imi extract: extract"
     )
+    assert (
+        scan.format_run_document_error_stderr(
+            {
+                "sha256": "c" * 64,
+                "paths": ["letter.pdf"],
+                "stage": "extract",
+                "status": "worker_crash",
+            }
+        )
+        == "letter.pdf: worker_crash: worker_crash"
+    )
+    assert (
+        scan.format_run_document_error_stderr(
+            {"paths": ["x.pdf"], "stage": "read_facts", "message": "bad json"}
+        )
+        == "x.pdf: read_facts: bad json"
+    )
 
 
 def test_iter_producer_errors_matches_collect_errors_producer_rows() -> None:

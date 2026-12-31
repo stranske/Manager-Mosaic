@@ -283,10 +283,9 @@ def format_producer_error_message(
 
 
 def format_run_document_error_stderr(error: Mapping[str, Any]) -> str | None:
-    """Format one page-mode stderr line for a producer-scoped document error."""
+    """Format one page-mode stderr line for a document error row."""
     producer = error.get("producer")
-    if not isinstance(producer, str) or not producer:
-        return None
+    has_producer = isinstance(producer, str) and bool(producer)
     paths = error.get("paths")
     if isinstance(paths, list) and paths:
         path = str(paths[0])
@@ -296,7 +295,11 @@ def format_run_document_error_stderr(error: Mapping[str, Any]) -> str | None:
         path = str(error.get("sha256", ""))
     status = error.get("status") or error.get("stage") or "error"
     message = error.get("message") or status
-    return f"{path}: {producer} {status}: {message}"
+    if has_producer:
+        return f"{path}: {producer} {status}: {message}"
+    if not path:
+        return None
+    return f"{path}: {status}: {message}"
 
 
 def iter_producer_errors(

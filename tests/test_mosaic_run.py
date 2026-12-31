@@ -292,7 +292,9 @@ def test_failed_extraction_is_reported_and_stale_facts_are_ignored(
     result_path.write_text(json.dumps(result), encoding="utf-8")
 
     assert main(argv) == 1
-    counts = _stdout_counts(capsys)
+    captured = capsys.readouterr()
+    assert f"memo-2025-02-26-alpha.pdf: {status}: {status}" in captured.err
+    counts = json.loads(captured.out)
     assert counts["pages_written"] == 1
     assert counts["document_errors"] == 1
     summary = json.loads((out_dir / "run-summary.json").read_text())
@@ -307,7 +309,28 @@ def test_failed_extraction_is_reported_and_stale_facts_are_ignored(
     assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
 
 
+def test_unreadable_result_json_is_a_document_error(
+    completed_two_fund_run: tuple[list[str], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv, out_dir = completed_two_fund_run
+    result_path = out_dir / "documents" / RI_SHA / "result.json"
+    result_path.write_text("{invalid", encoding="utf-8")
+
+    assert main(argv) == 1
+
+    captured = capsys.readouterr()
+    assert "memo-2025-02-26-alpha.pdf: read_facts:" in captured.err
+    summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    assert summary["document_errors"]
+    [read_error] = [row for row in summary["document_errors"] if row.get("stage") == "read_facts"]
+    assert read_error["sha256"] == RI_SHA
+    assert "invalid" in read_error["message"]
+
+
+@pytest.mark.parametrize("failed_status", ["error", "entity_ref_mismatch"])
 def test_one_producer_error_with_other_empty_facts_is_a_document_error(
+    failed_status: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -322,7 +345,12 @@ def test_one_producer_error_with_other_empty_facts_is_a_document_error(
     out_dir = tmp_path / "run"
     sha = hashlib.sha256((manager_dir / pdf_name).read_bytes()).hexdigest()
     entity_ref = "fund:quiet_partners"
-    dl_message = "dl parse error"
+    dl_message = "dl parse error" if failed_status == "error" else None
+    dl_producer_meta: dict[str, object] = {
+        "status": failed_status,
+        "fact_count": 1 if failed_status == "entity_ref_mismatch" else 0,
+        "message": dl_message,
+    }
 
     def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
         doc_dir = output_path / "documents" / sha
@@ -340,6 +368,27 @@ def test_one_producer_error_with_other_empty_facts_is_a_document_error(
             + "\n",
             encoding="utf-8",
         )
+        dl_dir = doc_dir / "dl"
+        dl_dir.mkdir(parents=True)
+        (dl_dir / "facts.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "fact-set/v1",
+                    "producer": "stranske/Doc-Lineage",
+                    "dictionary_version": "1",
+                    "facts": [
+                        {
+                            "ontology_key": "fees.management_fee_rate",
+                            "as_of": "2025-03-31",
+                            "document_id": "letter",
+                            "value": 0.02,
+                        }
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
         result = {
             "sha256": sha,
             "entity_ref": entity_ref,
@@ -348,7 +397,7 @@ def test_one_producer_error_with_other_empty_facts_is_a_document_error(
             "status": "ok",
             "worker_version": WORKER_VERSION,
             "producers": {
-                "dl": {"status": "error", "fact_count": 0, "message": dl_message},
+                "dl": dl_producer_meta,
                 "imi": {"status": "ok", "fact_count": 0, "message": None},
             },
         }
@@ -376,7 +425,12 @@ def test_one_producer_error_with_other_empty_facts_is_a_document_error(
 
     assert exit_code == 1
     captured = capsys.readouterr()
-    assert f"{pdf_name}: dl error: {dl_message}" in captured.err
+    if failed_status == "error":
+        assert f"{pdf_name}: dl error: {dl_message}" in captured.err
+        expected_message = dl_message
+    else:
+        assert f"{pdf_name}: dl entity_ref_mismatch:" in captured.err
+        expected_message = f"fact entity_ref differs from expected {entity_ref}"
     counts = json.loads(captured.out)
     assert counts["document_errors"] == 1
     assert counts["pages_written"] == 0
@@ -386,8 +440,8 @@ def test_one_producer_error_with_other_empty_facts_is_a_document_error(
     assert error["sha256"] == sha
     assert error["paths"] == [pdf_name]
     assert error["producer"] == "dl"
-    assert error["status"] == "error"
-    assert error["message"] == dl_message
+    assert error["status"] == failed_status
+    assert error["message"] == expected_message
     assert summary["funds_without_fee_facts"] == []
     fund_summary = json.loads(
         (out_dir / "funds" / "quiet_partners" / "summary.json").read_text(encoding="utf-8")
