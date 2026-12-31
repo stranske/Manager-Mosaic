@@ -17,10 +17,12 @@ from typing import Any
 
 from manager_mosaic.evidence import validate_evidence_object
 
-TERMS: dict[str, dict[str, str]] = {
+TERMS: dict[str, dict[str, Any]] = {
     "fees.management_fee_rate": {
         "unit": "ratio_per_year",
         "label": "Management fee rate",
+        "sign": "non_negative",
+        "entity_types": ["fund"],
     }
 }
 
@@ -247,6 +249,32 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
             raise FactFileError(
                 _format_fact_error(
                     facts_path, variable_id, f"value must be a finite int or float, got {value!r}"
+                )
+            )
+
+        term_meta = TERMS[ontology_key]
+        entity_types = term_meta.get("entity_types")
+        if isinstance(entity_types, list):
+            allowed_entity_types = frozenset(
+                entity_type for entity_type in entity_types if isinstance(entity_type, str)
+            )
+            entity_type = entity_ref.split(":", 1)[0]
+            if entity_type not in allowed_entity_types:
+                raise FactFileError(
+                    _format_fact_error(
+                        facts_path,
+                        variable_id,
+                        f"entity_ref type {entity_type!r} must be one of "
+                        f"{sorted(allowed_entity_types)} for {ontology_key!r}",
+                    )
+                )
+
+        if term_meta.get("sign") == "non_negative" and value < 0:
+            raise FactFileError(
+                _format_fact_error(
+                    facts_path,
+                    variable_id,
+                    f"value {value!r} must be >= 0 for {ontology_key!r} (sign non_negative)",
                 )
             )
 
