@@ -27,6 +27,9 @@ _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
 _FUNDS_DIR = "funds"
 _EXTRACTION_FAILURES = {"error", "worker_crash", "timeout"}
+_PRODUCER_FAILURE_STATUSES = frozenset(
+    {"error", "worker_crash", "timeout", "entity_ref_mismatch"}
+)
 _DEFAULT_SCAN_OUTPUT = Path("mosaic-scan-run")
 _RUNNER_REQUIREMENTS = "runner-requirements.txt"
 _RUNNER_IMPORTS: tuple[tuple[str, str], ...] = (
@@ -303,7 +306,50 @@ def run_manager(
         doc_dir = output_path / "documents" / record["sha256"]
         errors_before = len(document_errors)
         statements_before = len(fund["statements"])
+        producers_meta: dict[str, Any] | None = None
+        result_path = doc_dir / "result.json"
+        if result_path.is_file():
+            try:
+                result_payload = json.loads(result_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                result_payload = None
+            if isinstance(result_payload, dict) and isinstance(
+                result_payload.get("producers"), dict
+            ):
+                producers_meta = result_payload["producers"]
+        if producers_meta:
+            for sub in sorted(producers_meta):
+                sub_meta = producers_meta[sub]
+                if not isinstance(sub_meta, dict):
+                    continue
+                sub_status = sub_meta.get("status")
+                if sub_status not in _PRODUCER_FAILURE_STATUSES:
+                    continue
+                raw_message = sub_meta.get("message")
+                if raw_message:
+                    message = str(raw_message)
+                elif sub_status == "entity_ref_mismatch":
+                    message = f"fact entity_ref differs from expected {entity_ref}"
+                else:
+                    message = str(sub_status)
+                document_errors.append(
+                    {
+                        **document,
+                        "stage": "extract",
+                        "producer": sub,
+                        "status": sub_status,
+                        "message": message,
+                    }
+                )
+                fund["has_document_errors"] = True
         for sub in _PRODUCER_DIRS:
+            if producers_meta:
+                sub_meta = producers_meta.get(sub)
+                if (
+                    isinstance(sub_meta, dict)
+                    and sub_meta.get("status") in _PRODUCER_FAILURE_STATUSES
+                ):
+                    continue
             run_dir = doc_dir / sub
             try:
                 producer, fee_facts = _read_fee_facts(run_dir)
