@@ -78,6 +78,26 @@ def test_inverted_entry_period_range_is_reported() -> None:
     assert derive_gaps(broken) == ()
 
 
+def test_entry_range_inversion_with_unrelated_invalid_period_id() -> None:
+    payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
+    template = payload["periods"][0]
+    payload["periods"].append(dict(template, id=None))
+    payload["entries"][0]["first"] = "2025Q2"
+    payload["entries"][0]["last"] = "2025Q1"
+    expected = [
+        ("$.periods[2].id", "None is not of type 'string'"),
+        ("$.entries[0]", "first period '2025Q2' is after last period '2025Q1'"),
+    ]
+
+    violations = validate_payload(payload)
+    assert [(v.record_id, v.message) for v in violations] == expected
+    with pytest.raises(ValueError) as error:
+        Store.from_dict(payload)
+    for record_id, message in expected:
+        assert record_id in str(error.value)
+        assert message in str(error.value)
+
+
 @pytest.mark.parametrize("duplicate_last", [True, False])
 def test_duplicated_entry_endpoints_report_duplicate_not_inversion(duplicate_last: bool) -> None:
     payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
@@ -253,6 +273,19 @@ def test_none_period_sort_does_not_abort_validation() -> None:
 
 
 def test_bad_period_sort_skips_only_entry_range_check() -> None:
+    payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
+    payload["periods"][0]["sort"] = None
+    payload["entries"][0]["first"] = "2025Q2"
+    payload["entries"][0]["last"] = "2025Q1"
+    payload["entries"][0]["status"] = "INVALID"
+
+    raw_violations = validate_payload(payload)
+    assert any(v.record_id == "$.periods[0].sort" for v in raw_violations)
+    assert all("after last period" not in v.message for v in raw_violations)
+    with pytest.raises(ValueError) as error:
+        Store.from_dict(payload)
+    assert "after last period" not in str(error.value)
+
     broken = _typed_sort(None)
     broken = replace(
         broken,
