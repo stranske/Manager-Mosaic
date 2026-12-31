@@ -1325,6 +1325,70 @@
       "probe_name": "test_committed_real_memo_fixtures_produce_expected_scan_line"
     },
     {
+      "source": "src/manager_mosaic/scan.py:format_producer_error_message",
+      "classification": "already-correct",
+      "rule": "Builds user-facing stderr/CSV messages for failed producer records including entity_ref_mismatch defaults.",
+      "issues": [
+        311
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Shared scan/run producer error helpers (#311): outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_iter_producer_errors_matches_collect_errors_producer_rows"
+    },
+    {
+      "source": "src/manager_mosaic/scan.py:iter_producer_errors",
+      "classification": "already-correct",
+      "rule": "Yields (producer, status, message) for each producer in a scan error state from producers metadata.",
+      "issues": [
+        311
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Shared scan/run producer error helpers (#311): outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_iter_producer_errors_matches_collect_errors_producer_rows"
+    },
+    {
+      "source": "src/manager_mosaic/scan.py:producer_has_error_status",
+      "classification": "already-correct",
+      "rule": "True when a producer metadata record status is timeout, worker_crash, error, or entity_ref_mismatch.",
+      "issues": [
+        311
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Shared scan/run producer error helpers (#311): outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_iter_producer_errors_matches_collect_errors_producer_rows"
+    },
+    {
+      "source": "src/manager_mosaic/scan.py:resolve_document_producers_meta",
+      "classification": "already-correct",
+      "rule": "Resolves per-producer metadata from a documents manifest row or on-disk result.json.",
+      "issues": [
+        311
+      ],
+      "probe": "tests/test_scan.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [],
+      "outside_contract": "Shared scan/run producer error helpers (#311): outside CF-1 to CF-6 product promises.",
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md"
+      ],
+      "probe_name": "test_scan_errors_csv_records_all_error_types"
+    },
+    {
       "source": "src/manager_mosaic/scan.py:collect_errors",
       "classification": "already-correct",
       "rule": "Collects timeout, worker_crash, error, entity_ref_mismatch, and malformed producer fact-file diagnostics for scan-errors.csv.",
