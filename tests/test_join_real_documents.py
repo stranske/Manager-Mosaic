@@ -23,6 +23,12 @@ REAL_DOCUMENT_EXPECTED_STATEMENTS = [
     ("stranske/Doc-Lineage", "2025-02-26", [0.0155, 0.0135]),
     ("stranske/Inv-Man-Intake", "2025-01-23", [0.017]),
 ]
+BPEA_INVESTMENT_PERIOD_VARIABLE_ID = (
+    "var:c2cfaf545e83a37c4753714b0d45ccd59dd5045a10ea5c2e8886a06a9f7c0c8a"
+)
+BPEA_POST_INVESTMENT_VARIABLE_ID = (
+    "var:22870f82857863611d0ea9a9eaf451a1eec44b94814e545d118e238822d6dbfb"
+)
 
 
 def _latest_as_of_per_producer(run_name: str) -> dict[str, str]:
@@ -106,6 +112,21 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
     inv_man_doc_id = "document:7b1a46c2df6ab3663296d3d5a8603f24418d80a037697328db5e927040b54cc3"
     doc_ids = {rec["document_id"] for rec in fact_records}
     assert doc_ids == {doc_lineage_doc_id, inv_man_doc_id}
+
+    doc_lineage_facts = [
+        rec
+        for rec in fact_records
+        if rec["producer"] == "stranske/Doc-Lineage" and rec["document_id"] == doc_lineage_doc_id
+    ]
+    assert len(doc_lineage_facts) == 2
+    tier_variable_ids = {rec["source_variable_id"] for rec in doc_lineage_facts}
+    assert tier_variable_ids == {
+        BPEA_INVESTMENT_PERIOD_VARIABLE_ID,
+        BPEA_POST_INVESTMENT_VARIABLE_ID,
+    }
+    tier_by_value = {rec["value"]: rec["source_variable_id"] for rec in doc_lineage_facts}
+    assert tier_by_value[0.0155] == BPEA_INVESTMENT_PERIOD_VARIABLE_ID
+    assert tier_by_value[0.0135] == BPEA_POST_INVESTMENT_VARIABLE_ID
 
     for rec in fact_records:
         if rec["producer"] == "stranske/Doc-Lineage":

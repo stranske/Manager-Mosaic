@@ -15,6 +15,7 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 from manager_mosaic.importer import (
+    SUPPORTED_DICTIONARY_VERSION,
     TERMS,
     FactFileError,
     _candidates_after_explicit_replacement,
@@ -25,7 +26,7 @@ from manager_mosaic.importer import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DICTIONARY_TERMS_PATH = REPO_ROOT / "docs" / "contracts" / "dictionary" / "terms.json"
+TERMS_JSON_PATH = REPO_ROOT / "docs" / "contracts" / "dictionary" / "terms.json"
 UPSTREAM_DIR = REPO_ROOT / "tests" / "fixtures" / "upstream"
 MOSAIC_CORE_SCHEMA_PATH = (
     REPO_ROOT / "docs" / "contracts" / "schemas" / "mosaic-core-v1.schema.json"
@@ -41,6 +42,135 @@ def _make_var_id(seed: str) -> str:
     return f"var:{hashlib.sha256(seed.encode('utf-8')).hexdigest()}"
 
 
+def test_supported_dictionary_version_matches_terms_json() -> None:
+    terms = json.loads(TERMS_JSON_PATH.read_text(encoding="utf-8"))
+    assert terms["version"] == SUPPORTED_DICTIONARY_VERSION
+
+
+@pytest.mark.parametrize(
+    "case_name",
+    [
+        "missing_dictionary_version",
+        "unsupported_dictionary_version",
+        "missing_tracked_variable_schema_version",
+        "unsupported_tracked_variable_schema_version",
+    ],
+)
+def test_version_mismatch_refusals_name_field_and_facts_file(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    case_name: str,
+) -> None:
+    bad_var_id = _make_var_id(f"version:{case_name}")
+    base_specs = [{"variable_id": bad_var_id, "value": 0.0125, "as_of": "2024-06-30"}]
+
+    if case_name == "missing_dictionary_version":
+        run_dir, _, _ = _build_run_folder(
+            tmp_path,
+            name=case_name,
+            producer="stranske/Doc-Lineage",
+            source_filename="doc.pdf",
+            source_bytes=b"bytes-version",
+            fact_specs=base_specs,
+            include_dictionary_version=False,
+        )
+        field_fragment = "dictionary_version"
+        expect_var_id = False
+    elif case_name == "unsupported_dictionary_version":
+        run_dir, _, _ = _build_run_folder(
+            tmp_path,
+            name=case_name,
+            producer="stranske/Doc-Lineage",
+            source_filename="doc.pdf",
+            source_bytes=b"bytes-version",
+            fact_specs=base_specs,
+            dictionary_version="9",
+        )
+        field_fragment = "dictionary_version"
+        expect_var_id = False
+    elif case_name == "missing_tracked_variable_schema_version":
+        run_dir, _, _ = _build_run_folder(
+            tmp_path,
+            name=case_name,
+            producer="stranske/Doc-Lineage",
+            source_filename="doc.pdf",
+            source_bytes=b"bytes-version",
+            fact_specs=[{**base_specs[0], "omit_tracked_variable_schema_version": True}],
+        )
+        field_fragment = "schema_version"
+        expect_var_id = True
+    elif case_name == "unsupported_tracked_variable_schema_version":
+        run_dir, _, _ = _build_run_folder(
+            tmp_path,
+            name=case_name,
+            producer="stranske/Doc-Lineage",
+            source_filename="doc.pdf",
+            source_bytes=b"bytes-version",
+            fact_specs=[
+                {
+                    **base_specs[0],
+                    "tracked_variable_schema_version": "tracked-variable/v2",
+                }
+            ],
+        )
+        field_fragment = "schema_version"
+        expect_var_id = True
+    else:
+        raise AssertionError(f"Unhandled case {case_name}")
+
+    facts_path = run_dir / "facts.json"
+    out_dir = tmp_path / f"out_{case_name}"
+
+    with pytest.raises(FactFileError) as exc_info:
+        load_fact_file(run_dir)
+    error_text = str(exc_info.value)
+    assert str(facts_path) in error_text
+    assert field_fragment in error_text
+    if expect_var_id:
+        assert bad_var_id in error_text
+
+    rc = main([str(run_dir), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert str(facts_path) in captured.err
+    assert field_fragment in captured.err
+    if expect_var_id:
+        assert bad_var_id in captured.err
+    assert not out_dir.exists()
+
+
+def test_mixed_batch_with_unsupported_dictionary_version_writes_no_output(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_good, _, _ = _build_run_folder(
+        tmp_path,
+        name="valid_run",
+        producer="stranske/Doc-Lineage",
+        source_filename="good.pdf",
+        source_bytes=b"valid-run-bytes",
+        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30"}],
+    )
+    run_bad, _, _ = _build_run_folder(
+        tmp_path,
+        name="bad_dictionary",
+        producer="stranske/Inv-Man-Intake",
+        source_filename="bad.pdf",
+        source_bytes=b"bad-run-bytes",
+        fact_specs=[{"value": 0.02, "as_of": "2026-03-04"}],
+        dictionary_version="9",
+    )
+    out_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match="dictionary_version"):
+        import_runs([run_good, run_bad], out_dir)
+    assert not out_dir.exists()
+
+    assert main([str(run_good), str(run_bad), "--output", str(out_dir)]) == 2
+    assert "dictionary_version" in capsys.readouterr().err
+    assert not out_dir.exists()
+
+
 def _build_run_folder(
     base_dir: Path,
     *,
@@ -50,6 +180,8 @@ def _build_run_folder(
     source_bytes: bytes,
     fact_specs: list[dict[str, Any]],
     schema_version: str = "fact-set/v1",
+    dictionary_version: str = "1",
+    include_dictionary_version: bool = True,
 ) -> tuple[Path, str, list[dict[str, Any]]]:
     """Create a run folder containing ``source/<source_filename>`` and ``facts.json``."""
     run_dir = base_dir / name
@@ -76,7 +208,6 @@ def _build_run_folder(
             },
         )
         fact: dict[str, Any] = {
-            "schema_version": "tracked-variable/v1",
             "variable_id": variable_id,
             "ontology_key": spec.get("ontology_key", "fees.management_fee_rate"),
             "entity_ref": spec.get("entity_ref", FUND_REF),
@@ -98,14 +229,21 @@ def _build_run_folder(
             fact["step_label"] = spec["step_label"]
         if "supersedes_variable_id" in spec:
             fact["supersedes_variable_id"] = spec["supersedes_variable_id"]
+        if spec.get("omit_tracked_variable_schema_version"):
+            pass
+        else:
+            fact["schema_version"] = spec.get(
+                "tracked_variable_schema_version", "tracked-variable/v1"
+            )
         facts.append(fact)
 
     payload: dict[str, Any] = {
         "schema_version": schema_version,
         "producer": producer,
-        "dictionary_version": "1",
         "facts": facts,
     }
+    if include_dictionary_version:
+        payload["dictionary_version"] = dictionary_version
     (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return run_dir, source_sha, facts
 
@@ -165,7 +303,7 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
 
 
 def test_fee_term_metadata_matches_dictionary() -> None:
-    dictionary = json.loads(DICTIONARY_TERMS_PATH.read_text(encoding="utf-8"))
+    dictionary = json.loads(TERMS_JSON_PATH.read_text(encoding="utf-8"))
     term = dictionary["terms"]["fees.management_fee_rate"]
     fee_term = TERMS["fees.management_fee_rate"]
     assert fee_term["unit"] == term["canonical_unit"]
@@ -1438,16 +1576,140 @@ def test_noncanonical_entity_ref_is_rejected(
     assert not output_dir.exists()
 
 
-def test_duplicate_step_across_runs_names_the_offending_fact_file(
+def test_shared_variable_id_across_contiguous_statement_steps_is_rejected(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Steps 0 and 1 must not reuse the same ``variable_id`` within one statement."""
+    shared_var = _make_var_id("shared-tier-variable-id")
+    source_bytes = b"%PDF-1.4 two-tier management fee schedule\n"
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name="shared_variable_id_steps",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=source_bytes,
+        fact_specs=[
+            {
+                "variable_id": shared_var,
+                "evidence_fact_ref": shared_var,
+                "evidence_id": "ev:shared-tier:step0",
+                "value": 0.0155,
+                "as_reported_value": 1.55,
+                "as_reported_unit": "percent_per_year",
+                "as_of": "2024-06-30",
+                "step": 0,
+                "step_label": "Investment Period",
+                "page": 0,
+            },
+            {
+                "variable_id": shared_var,
+                "evidence_fact_ref": shared_var,
+                "evidence_id": "ev:shared-tier:step1",
+                "value": 0.0135,
+                "as_reported_value": 1.35,
+                "as_reported_unit": "percent_per_year",
+                "as_of": "2024-06-30",
+                "step": 1,
+                "step_label": "Post-Investment Period",
+                "page": 1,
+            },
+        ],
+    )
+    assert facts[0]["evidence"]["evidence_id"] != facts[1]["evidence"]["evidence_id"]
+    output_dir = tmp_path / "out"
+    facts_path = run_dir / "facts.json"
+
+    with pytest.raises(FactFileError, match="duplicate variable_id") as error:
+        load_fact_file(run_dir)
+    error_text = str(error.value)
+    assert shared_var in error_text
+    assert "in fact-set/v1 file (statement steps 0 and 1)" in error_text
+    assert str(facts_path) in error_text
+
+    with pytest.raises(FactFileError, match="duplicate variable_id"):
+        import_runs([run_dir], output_dir)
+    assert not output_dir.exists()
+
+    assert main([str(run_dir), "--output", str(output_dir)]) == 2
+    assert capsys.readouterr().err.strip() == str(error.value)
+    assert not output_dir.exists()
+
+
+def test_shared_variable_id_across_runs_statement_steps_is_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One statement split across run folders must still reject a reused ``variable_id``."""
+    shared_var = _make_var_id("cross-run-shared-tier-id")
+    source_bytes = b"%PDF-1.4 split-run two-tier schedule\n"
+    run_a, _, _ = _build_run_folder(
+        tmp_path,
+        name="cross_run_step0",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=source_bytes,
+        fact_specs=[
+            {
+                "variable_id": shared_var,
+                "evidence_fact_ref": shared_var,
+                "evidence_id": "ev:cross-run:step0",
+                "value": 0.0155,
+                "as_of": "2024-06-30",
+                "step": 0,
+            },
+        ],
+    )
+    run_b, _, facts_b = _build_run_folder(
+        tmp_path,
+        name="cross_run_step1",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=source_bytes,
+        fact_specs=[
+            {
+                "variable_id": shared_var,
+                "evidence_fact_ref": shared_var,
+                "evidence_id": "ev:cross-run:step1",
+                "value": 0.0135,
+                "as_of": "2024-06-30",
+                "step": 1,
+            },
+        ],
+    )
+    output_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match="duplicate variable_id") as error:
+        import_runs([run_a, run_b], output_dir)
+    assert not output_dir.exists()
+    error_text = str(error.value)
+    assert shared_var in error_text
+    assert "steps 0 and 1" in error_text
+    assert "across fact-set/v1 files" in error_text
+    assert str(run_a / "facts.json") in error_text
+    assert str(run_b / "facts.json") in error_text
+    assert facts_b[0]["variable_id"] == shared_var
+
+    assert main([str(run_a), str(run_b), "--output", str(output_dir)]) == 2
+    assert capsys.readouterr().err.strip() == str(error.value)
+    assert not output_dir.exists()
+
+
+@pytest.mark.parametrize("reuse_variable_id", [False, True], ids=["distinct-ids", "shared-id"])
+def test_duplicate_step_across_runs_names_the_offending_fact_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], reuse_variable_id: bool
+) -> None:
+    first_variable_id = _make_var_id("first-run-step-0")
+    second_variable_id = (
+        first_variable_id if reuse_variable_id else _make_var_id("duplicate-run-step-0")
+    )
     run_a, _, _ = _build_run_folder(
         tmp_path,
         name="first_run",
         producer="stranske/Doc-Lineage",
         source_filename="doc.pdf",
         source_bytes=b"shared management fee source",
-        fact_specs=[{"value": 0.0175, "as_of": "2024-06-30", "step": 0}],
+        fact_specs=[
+            {"value": 0.0175, "as_of": "2024-06-30", "step": 0, "variable_id": first_variable_id}
+        ],
     )
     run_b, _, facts_b = _build_run_folder(
         tmp_path,
@@ -1455,7 +1717,9 @@ def test_duplicate_step_across_runs_names_the_offending_fact_file(
         producer="stranske/Doc-Lineage",
         source_filename="doc.pdf",
         source_bytes=b"shared management fee source",
-        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30", "step": 0}],
+        fact_specs=[
+            {"value": 0.0125, "as_of": "2024-06-30", "step": 0, "variable_id": second_variable_id}
+        ],
     )
     output_dir = tmp_path / "out"
 
@@ -1465,6 +1729,33 @@ def test_duplicate_step_across_runs_names_the_offending_fact_file(
     assert facts_b[0]["variable_id"] in str(error.value)
 
     assert main([str(run_a), str(run_b), "--output", str(output_dir)]) == 2
+    assert capsys.readouterr().err.strip() == str(error.value)
+    assert not output_dir.exists()
+
+
+def test_import_rejects_nonzero_step_without_earlier_steps(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name="missing_first_step",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=b"management fee schedule",
+        fact_specs=[{"value": 0.0135, "as_of": "2024-06-30", "step": 1}],
+    )
+    output_dir = tmp_path / "out"
+    message = r"statement steps must be contiguous 0\.\.0, got \[1\]"
+
+    with pytest.raises(FactFileError, match=message) as error:
+        import_runs([run_dir], output_dir)
+    assert str(run_dir / "facts.json") in str(error.value)
+    assert facts[0]["variable_id"] in str(error.value)
+
+    with pytest.raises(FactFileError, match=message):
+        load_fact_file(run_dir)
+
+    assert main([str(run_dir), "--output", str(output_dir)]) == 2
     assert capsys.readouterr().err.strip() == str(error.value)
     assert not output_dir.exists()
 
