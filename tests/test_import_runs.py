@@ -643,6 +643,34 @@ def test_bpea_fixtures_latest_statements_honors_explicit_link(tmp_path: Path) ->
     assert winner["values"] == [fee_155["value"]]
 
 
+def test_superseded_source_inferred_fact_keeps_basis_in_jsonl(tmp_path: Path) -> None:
+    run_17, run_155, run_im, fee_17, _, doc_id_17, _ = _bpea_explicit_replacement_runs(
+        tmp_path, link_replacement=True
+    )
+    facts_path = run_17 / "facts.json"
+    payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    payload["facts"][0]["status"] = "inferred"
+    facts_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    counts = import_runs([run_155, run_17, run_im], out_dir)
+    assert counts == {"groups": 1, "facts": 3, "discrepancies": 1}
+
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    fact_records = [rec for rec in records if rec["record_type"] == "fact"]
+    superseded_inferred = next(
+        rec
+        for rec in fact_records
+        if rec["status"] == "superseded" and rec["document_id"] == doc_id_17
+    )
+    assert superseded_inferred["status"] == "superseded"
+    assert superseded_inferred["basis"] == "inferred"
+    assert superseded_inferred["source_variable_id"] == fee_17["variable_id"]
+    assert all(
+        rec.get("basis") != "inferred" for rec in fact_records if rec["status"] == "asserted"
+    )
+
+
 def _same_date_specs(values: list[float], tag: str) -> list[dict[str, Any]]:
     if len(values) == 1:
         return [{"value": values[0], "as_of": "2025-09-30", "excerpt": f"{tag} fee"}]

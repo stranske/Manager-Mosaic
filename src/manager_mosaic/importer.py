@@ -582,12 +582,24 @@ def _format_fact_value(fact: dict[str, Any]) -> str:
     return f"{fact['value']} {fact['unit']}"
 
 
+def _source_fact_is_inferred(fact: dict[str, Any]) -> bool:
+    return fact.get("status") == "inferred"
+
+
+def _format_fact_value_with_provenance(fact: dict[str, Any]) -> str:
+    value_text = _format_fact_value(fact)
+    if _source_fact_is_inferred(fact):
+        value_text = f"{value_text} (inferred)"
+    return value_text
+
+
 def _format_mention_text(fact: dict[str, Any]) -> str:
     value_text = _format_fact_value(fact)
     step_label = fact.get("step_label")
     if isinstance(step_label, str) and step_label:
         value_text = f"{value_text} ({step_label})"
-    return f"{value_text}, stated by {fact['producer']}"
+    attribution = "inferred by" if _source_fact_is_inferred(fact) else "stated by"
+    return f"{value_text}, {attribution} {fact['producer']}"
 
 
 def _format_thesis(
@@ -605,7 +617,7 @@ def _format_thesis(
     for producer in sorted(latest_by_producer):
         stmt = latest_by_producer[producer]
         values_text = "; conflicting same-date statement: ".join(
-            ", then ".join(_format_fact_value(fact) for fact in same_date["facts"])
+            ", then ".join(_format_fact_value_with_provenance(fact) for fact in same_date["facts"])
             for same_date in _producer_latest_statements(stmt)
         )
         clauses.append(f"{producer} ({stmt['as_of']}): {values_text}.")
@@ -672,6 +684,8 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
             record["step"] = fact["step"]
         if "step_label" in fact and fact["step_label"] is not None:
             record["step_label"] = fact["step_label"]
+        if _source_fact_is_inferred(fact):
+            record["basis"] = "inferred"
         fact_records.append(record)
 
     fact_records.sort(key=lambda rec: rec["fact_id"])

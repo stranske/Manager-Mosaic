@@ -48,7 +48,7 @@ The command prints `{"discrepancies": ..., "facts": ..., "groups": ...}` as one 
 
 - **Input:** Each run folder holds `facts.json` (`schema_version: "fact-set/v1"`, a non-empty `producer`, and a `facts` list) plus `source/<file>` whose SHA-256 matches `evidence.source_id` (and `document_id == "document:" + source_id`). Supported term: `fees.management_fee_rate` (`ratio_per_year`).
 - **Outputs:** Four deterministic outputs under `<dir>` (no absolute paths in the written JSON):
-  1. `mosaic-records.jsonl` — `mosaic-core/v1` `fact` records (`asserted` or `superseded`) followed by `discrepancy` records; each line is JSON with sorted keys and the file ends with a trailing newline.
+  1. `mosaic-records.jsonl` — `mosaic-core/v1` `fact` records (`asserted` or `superseded`) followed by `discrepancy` records; each line is JSON with sorted keys and the file ends with a trailing newline. When a producer marks a tracked-variable `status` as `inferred`, the importer adds `basis: "inferred"` on that fact row. That provenance field is separate from mosaic lifecycle `status` (`asserted` versus `superseded`), which only records whether the statement is current for the join.
   2. `render-store.json` — `render-store/v1` store with periods, latest-statement mentions, verbatim `evidence` in `src`, thesis summary, and documents; serialized with sorted keys and a trailing newline.
   3. `document-paths.json` — maps each `source_id` to `source/<sha256><suffix>`; sorted keys and a trailing newline.
   4. `source/<sha256><suffix>` — verbatim binary copies of each cited source file (not JSON; byte-for-byte from the run folder).
