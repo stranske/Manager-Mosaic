@@ -46,7 +46,7 @@ mosaic-import <run_a> <run_b> --output <dir>
 
 The command prints `{"discrepancies": ..., "facts": ..., "groups": ...}` as one JSON line and exits `0` (or `2` with the error on stderr when input validation fails).
 
-- **Input:** Each run folder holds `facts.json` (`schema_version: "fact-set/v1"`, a non-empty `producer`, and a `facts` list) plus `source/<file>` whose SHA-256 matches `evidence.source_id` (and `document_id == "document:" + source_id`). Supported term: `fees.management_fee_rate` (`ratio_per_year`).
+- **Input:** Each run folder holds `facts.json` (`schema_version: "fact-set/v1"`, a non-empty `producer`, and a `facts` list) plus `source/<file>` whose SHA-256 matches `evidence.source_id` (and `document_id == "document:" + source_id`). Supported term: `fees.management_fee_rate` (`ratio_per_year`). PDF fee evidence must carry a zero-based non-negative integer `evidence.locator.page` (for example `0` for the first PDF page).
 - **Outputs:** Four deterministic outputs under `<dir>` (no absolute paths in the written JSON):
   1. `mosaic-records.jsonl` — `mosaic-core/v1` `fact` records (`asserted` or `superseded`) followed by `discrepancy` records; each line is JSON with sorted keys and the file ends with a trailing newline.
   2. `render-store.json` — `render-store/v1` store with periods, latest-statement mentions, verbatim `evidence` in `src`, thesis summary, and documents; serialized with sorted keys and a trailing newline.

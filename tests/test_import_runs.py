@@ -163,6 +163,35 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+def test_pdf_fee_evidence_with_zero_based_page_zero_imports(tmp_path: Path) -> None:
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name="page_zero_control",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=b"%PDF-1.4 synthetic LPA bytes for page-zero control\n",
+        fact_specs=[
+            {
+                "value": 0.015,
+                "as_reported_value": 1.5,
+                "as_reported_unit": "percent_per_year",
+                "as_of": "2024-06-30",
+                "page": 0,
+                "excerpt": "Management fee 1.5% during the commitment period",
+            }
+        ],
+    )
+    assert facts[0]["evidence"]["locator"]["page"] == 0
+    out_dir = tmp_path / "out"
+
+    counts = import_runs([run_dir], out_dir)
+
+    assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
+    store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    (mention,) = store["entries"][0]["mentions"]
+    assert mention["src"]["locator"]["page"] == 0
+
+
 def test_single_producer_reference_run_is_uncorroborated(tmp_path: Path) -> None:
     run_dir = UPSTREAM_DIR / "inv-man-intake"
     payload = json.loads((run_dir / "facts.json").read_text(encoding="utf-8"))
