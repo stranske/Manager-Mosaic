@@ -126,10 +126,15 @@ def test_real_documents_inferred_step_zero_keeps_provenance(tmp_path: Path) -> N
     step0["status"] = "inferred"
     facts_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
+    doc_run = UPSTREAM_DIR / "doc-lineage-real-documents"
     inv_run = UPSTREAM_DIR / "inv-man-intake-real-documents"
+    baseline_out = tmp_path / "out_unmarked"
+    baseline_counts = import_runs([doc_run, inv_run], baseline_out)
+    assert baseline_counts == {"groups": 1, "facts": 3, "discrepancies": 1}
+
     out_dir = tmp_path / "out"
     counts = import_runs([copied_run, inv_run], out_dir)
-    assert counts == {"groups": 1, "facts": 3, "discrepancies": 1}
+    assert counts == baseline_counts
 
     facts_jsonl = out_dir / "mosaic-records.jsonl"
     records = _load_jsonl(facts_jsonl)
