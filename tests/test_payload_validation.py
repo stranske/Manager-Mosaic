@@ -105,42 +105,92 @@ def test_mention_period_range_parity(
     )
 
 
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        (
+            "mention_outside_range",
+            [
+                ("$.periods[3].id", "None is not of type 'string'"),
+                (
+                    "$.entries[0].mentions[0].period",
+                    "mention period 'late' is outside entry range '2025Q1' to '2025Q2'",
+                ),
+            ],
+        ),
+        (
+            "entry_range_inversion",
+            [
+                ("$.periods[2].id", "None is not of type 'string'"),
+                ("$.entries[0]", "first period '2025Q2' is after last period '2025Q1'"),
+            ],
+        ),
+    ],
+)
 def test_resolved_mention_range_is_checked_with_an_unrelated_invalid_period(
-    payload: dict[str, Any],
+    payload: dict[str, Any], case: str, expected: list[tuple[str, str]]
 ) -> None:
     template = payload["periods"][0]
-    payload["periods"].extend([dict(template, id="late", sort=3), dict(template, id=None)])
-    payload["entries"][0]["mentions"][0]["period"] = "late"
+    if case == "mention_outside_range":
+        payload["periods"].extend([dict(template, id="late", sort=3), dict(template, id=None)])
+        payload["entries"][0]["mentions"][0]["period"] = "late"
+    else:
+        payload["periods"].append(dict(template, id=None))
+        payload["entries"][0]["first"] = "2025Q2"
+        payload["entries"][0]["last"] = "2025Q1"
 
     violations = validate_payload(payload)
 
-    assert [(v.record_id, v.message) for v in violations] == [
-        ("$.periods[3].id", "None is not of type 'string'"),
-        (
-            "$.entries[0].mentions[0].period",
-            "mention period 'late' is outside entry range '2025Q1' to '2025Q2'",
-        ),
-    ]
+    assert [(v.record_id, v.message) for v in violations] == expected
+    with pytest.raises(ValueError) as error:
+        Store.from_dict(payload)
+    for record_id, message in expected:
+        assert record_id in str(error.value)
+        assert message in str(error.value)
 
 
 @pytest.mark.parametrize(("duplicate_id", "sort"), [("2025Q1", 0), ("2025Q2", 1), ("late", 4)])
+@pytest.mark.parametrize("check", ["mention", "entry_endpoints"])
+@pytest.mark.parametrize("duplicate_last", [True, False])
 def test_ambiguous_period_keeps_duplicate_diagnostic(
-    payload: dict[str, Any], duplicate_id: str, sort: int
+    payload: dict[str, Any],
+    duplicate_id: str,
+    sort: int,
+    check: str,
+    duplicate_last: bool,
 ) -> None:
+    if check == "entry_endpoints" and duplicate_id != "2025Q1":
+        pytest.skip("entry endpoint inversion case uses duplicated first/last period id")
+    if check == "mention" and not duplicate_last:
+        pytest.skip("mention case uses a fixed period extension order")
     template = payload["periods"][0]
-    payload["periods"].extend(
-        [dict(template, id="late", sort=3), dict(template, id=duplicate_id, sort=sort)]
-    )
-    payload["entries"][0]["mentions"][0]["period"] = "late"
+    duplicate = dict(template, id=duplicate_id, sort=sort)
+    late = dict(template, id="late", sort=3)
+
+    if check == "mention" or duplicate_last:
+        payload["periods"].extend([late, duplicate])
+        duplicate_index = 3
+    else:
+        payload["periods"].extend([duplicate, late])
+        duplicate_index = 2
+    if check == "mention":
+        payload["entries"][0]["mentions"][0]["period"] = "late"
+    else:
+        payload["entries"][0]["first"] = "2025Q2"
+        payload["entries"][0]["last"] = "2025Q1"
 
     raw_violations = validate_payload(payload)
     typed_violations = validate(Store.from_dict(payload))
 
     message = f"identifier {duplicate_id!r} defined twice"
-    assert [(v.record_id, v.message) for v in raw_violations] == [("$.periods[3].id", message)]
+    assert [(v.record_id, v.message) for v in raw_violations] == [
+        (f"$.periods[{duplicate_index}].id", message)
+    ]
     assert [(v.record_id, v.message) for v in typed_violations] == [
         (duplicate_id, f"{message} in periods")
     ]
+    assert all("after last period" not in v.message for v in raw_violations)
+    assert all("after last period" not in v.message for v in typed_violations)
 
 
 @pytest.mark.parametrize("collection", ["periods", "themes", "documents", "entries"])

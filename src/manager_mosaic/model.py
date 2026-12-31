@@ -471,8 +471,8 @@ def validate(store: Store) -> list[ValidationViolation]:
                     f"period {entry_item.last!r} referenced but not defined",
                 )
             )
-        first_sort = period_sorts.get(entry_item.first)
-        last_sort = period_sorts.get(entry_item.last)
+        first_sort = unambiguous_sorts.get(entry_item.first)
+        last_sort = unambiguous_sorts.get(entry_item.last)
         if first_sort is not None and last_sort is not None and first_sort > last_sort:
             violations.append(
                 ValidationViolation(
@@ -704,9 +704,9 @@ def validate_payload(payload: Mapping[str, Any]) -> list[ValidationViolation]:
         for field in ("first", "last"):
             reference(item.get(field), f"{path}.{field}", period_reference_ids, "period")
         first, last = item.get("first"), item.get("last")
-        if period_reference_ids is not None and isinstance(first, str) and isinstance(last, str):
-            first_sort = period_sorts.get(first)
-            last_sort = period_sorts.get(last)
+        if isinstance(first, str) and isinstance(last, str):
+            first_sort = unambiguous_sorts.get(first)
+            last_sort = unambiguous_sorts.get(last)
             if first_sort is not None and last_sort is not None and first_sort > last_sort:
                 violations.append(
                     ValidationViolation(

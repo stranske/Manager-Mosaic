@@ -78,6 +78,30 @@ def test_inverted_entry_period_range_is_reported() -> None:
     assert derive_gaps(broken) == ()
 
 
+@pytest.mark.parametrize("duplicate_last", [True, False])
+def test_duplicated_entry_endpoints_report_duplicate_not_inversion(duplicate_last: bool) -> None:
+    payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
+    template = payload["periods"][0]
+    duplicate = dict(template, id="2025Q1", sort=3)
+    if duplicate_last:
+        payload["periods"].extend(
+            [dict(template, id="late", sort=3), duplicate],
+        )
+    else:
+        payload["periods"].extend(
+            [duplicate, dict(template, id="late", sort=3)],
+        )
+    payload["entries"][0]["first"] = "2025Q2"
+    payload["entries"][0]["last"] = "2025Q1"
+    broken = Store.from_dict(payload)
+
+    violations = validate(broken)
+
+    message = "identifier '2025Q1' defined twice in periods"
+    assert [(v.record_id, v.message) for v in violations] == [("2025Q1", message)]
+    assert all("after last period" not in v.message for v in violations)
+
+
 @pytest.mark.parametrize(
     ("period_id", "outside"),
     [("early", True), ("2025Q1", False), ("2025Q2", False), ("late", True)],
