@@ -27,9 +27,7 @@ _MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 _PRODUCER_DIRS = ("dl", "imi")
 _FUNDS_DIR = "funds"
 _EXTRACTION_FAILURES = {"error", "worker_crash", "timeout"}
-_PRODUCER_FAILURE_STATUSES = frozenset(
-    {"error", "worker_crash", "timeout", "entity_ref_mismatch"}
-)
+_PRODUCER_FAILURE_STATUSES = frozenset({"error", "worker_crash", "timeout", "entity_ref_mismatch"})
 _DEFAULT_SCAN_OUTPUT = Path("mosaic-scan-run")
 _RUNNER_REQUIREMENTS = "runner-requirements.txt"
 _RUNNER_IMPORTS: tuple[tuple[str, str], ...] = (
