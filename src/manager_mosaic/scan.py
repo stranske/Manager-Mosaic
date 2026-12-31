@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -89,10 +89,10 @@ def statements(documents_dir: Path) -> list[StatementRow]:
             continue
         producers_meta = doc_result.get("producers") if isinstance(doc_result, dict) else None
         for sub in _PRODUCER_DIRS:
-            if isinstance(producers_meta, dict):
-                sub_meta = producers_meta.get(sub)
-                if isinstance(sub_meta, dict) and sub_meta.get("status") in _ERROR_STATUSES:
-                    continue
+            if isinstance(producers_meta, dict) and producer_has_error_status(
+                producers_meta.get(sub)
+            ):
+                continue
             run_dir = doc_dir / sub
             if not (run_dir / "facts.json").is_file():
                 continue
@@ -248,6 +248,79 @@ def _format_paths(paths: Any) -> str:
     return ""
 
 
+def resolve_document_producers_meta(
+    doc: Mapping[str, Any],
+    result: Mapping[str, Any] | None,
+) -> Mapping[str, Any] | None:
+    """Return per-producer metadata from a manifest row or on-disk ``result.json``."""
+    producers = doc.get("producers")
+    if isinstance(producers, Mapping):
+        return producers
+    if isinstance(result, Mapping):
+        from_result = result.get("producers")
+        if isinstance(from_result, Mapping):
+            return from_result
+    return None
+
+
+def producer_has_error_status(sub_meta: Any) -> bool:
+    """True when a producer record is in a scan error state."""
+    return isinstance(sub_meta, Mapping) and str(sub_meta.get("status", "")) in _ERROR_STATUSES
+
+
+def format_producer_error_message(
+    status: str,
+    raw_message: Any,
+    *,
+    entity_ref: str,
+) -> str:
+    """Build the user-facing message for a failed producer."""
+    if raw_message:
+        return str(raw_message)
+    if status == "entity_ref_mismatch":
+        return f"fact entity_ref differs from expected {entity_ref}"
+    return status
+
+
+def format_run_document_error_stderr(error: Mapping[str, Any]) -> str | None:
+    """Format one page-mode stderr line for a document error row."""
+    producer = error.get("producer")
+    has_producer = isinstance(producer, str) and bool(producer)
+    paths = error.get("paths")
+    if isinstance(paths, list) and paths:
+        path = str(paths[0])
+    elif isinstance(paths, str):
+        path = paths
+    else:
+        path = str(error.get("sha256", ""))
+    status = error.get("status") or error.get("stage") or "error"
+    message = error.get("message") or status
+    if has_producer:
+        return f"{path}: {producer} {status}: {message}"
+    if not path:
+        return None
+    return f"{path}: {status}: {message}"
+
+
+def iter_producer_errors(
+    producers_meta: Mapping[str, Any] | None,
+    *,
+    entity_ref: str,
+) -> Iterator[tuple[str, str, str]]:
+    """Yield ``(producer, status, message)`` for each producer in an error state."""
+    if not isinstance(producers_meta, Mapping):
+        return
+    for sub in sorted(producers_meta):
+        sub_meta = producers_meta[sub]
+        if not producer_has_error_status(sub_meta):
+            continue
+        sub_status = str(sub_meta.get("status", ""))
+        message = format_producer_error_message(
+            sub_status, sub_meta.get("message"), entity_ref=entity_ref
+        )
+        yield str(sub), sub_status, message
+
+
 def collect_errors(
     documents_dir: Path | None,
     documents: Sequence[Mapping[str, Any]],
@@ -266,38 +339,21 @@ def collect_errors(
         doc_dir = (root / sha) if (root is not None and root.is_dir()) else None
         result = _read_doc_result(doc_dir) if doc_dir is not None else None
 
-        producers_meta: Any = None
-        if isinstance(doc.get("producers"), Mapping):
-            producers_meta = doc["producers"]
-        elif isinstance(result, dict) and isinstance(result.get("producers"), Mapping):
-            producers_meta = result["producers"]
+        producers_meta = resolve_document_producers_meta(doc, result)
 
         recorded_producer_error = False
-        if isinstance(producers_meta, Mapping):
-            for sub in sorted(producers_meta):
-                sub_meta = producers_meta[sub]
-                if not isinstance(sub_meta, Mapping):
-                    continue
-                sub_status = str(sub_meta.get("status", ""))
-                if sub_status in _ERROR_STATUSES:
-                    recorded_producer_error = True
-                    raw_message = sub_meta.get("message")
-                    if raw_message:
-                        message = str(raw_message)
-                    elif sub_status == "entity_ref_mismatch":
-                        message = f"fact entity_ref differs from expected {entity_ref}"
-                    else:
-                        message = sub_status
-                    errors.append(
-                        {
-                            "entity_ref": entity_ref,
-                            "document_sha256": sha,
-                            "paths": paths,
-                            "producer": str(sub),
-                            "status": sub_status,
-                            "message": message,
-                        }
-                    )
+        for sub, sub_status, message in iter_producer_errors(producers_meta, entity_ref=entity_ref):
+            recorded_producer_error = True
+            errors.append(
+                {
+                    "entity_ref": entity_ref,
+                    "document_sha256": sha,
+                    "paths": paths,
+                    "producer": sub,
+                    "status": sub_status,
+                    "message": message,
+                }
+            )
 
         if doc_status in _ERROR_STATUSES and not recorded_producer_error:
             raw_message = doc.get("message")
@@ -325,13 +381,10 @@ def collect_errors(
             continue
 
         for sub in _PRODUCER_DIRS:
-            if isinstance(producers_meta, Mapping):
-                sub_meta = producers_meta.get(sub)
-                if (
-                    isinstance(sub_meta, Mapping)
-                    and str(sub_meta.get("status", "")) in _ERROR_STATUSES
-                ):
-                    continue
+            if producer_has_error_status(
+                producers_meta.get(sub) if isinstance(producers_meta, Mapping) else None
+            ):
+                continue
             run_dir = doc_dir / sub
             if not (run_dir / "facts.json").is_file():
                 continue

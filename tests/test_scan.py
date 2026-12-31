@@ -861,6 +861,62 @@ def test_scan_default_output_is_mosaic_scan_run_in_cwd(
     assert str(expected_detail) in captured.err
 
 
+def test_format_run_document_error_stderr() -> None:
+    error = {
+        "sha256": "a" * 64,
+        "paths": ["letter.pdf"],
+        "producer": "dl",
+        "status": "error",
+        "message": "dl parse error",
+    }
+    assert scan.format_run_document_error_stderr(error) == "letter.pdf: dl error: dl parse error"
+    assert scan.format_run_document_error_stderr({"producer": ""}) is None
+    assert (
+        scan.format_run_document_error_stderr(
+            {"producer": "imi", "sha256": "b" * 64, "stage": "extract"}
+        )
+        == f"{'b' * 64}: imi extract: extract"
+    )
+    assert (
+        scan.format_run_document_error_stderr(
+            {
+                "sha256": "c" * 64,
+                "paths": ["letter.pdf"],
+                "stage": "extract",
+                "status": "worker_crash",
+            }
+        )
+        == "letter.pdf: worker_crash: worker_crash"
+    )
+    assert (
+        scan.format_run_document_error_stderr(
+            {"paths": ["x.pdf"], "stage": "read_facts", "message": "bad json"}
+        )
+        == "x.pdf: read_facts: bad json"
+    )
+
+
+def test_iter_producer_errors_matches_collect_errors_producer_rows() -> None:
+    entity_ref = "fund:alpha"
+    producers_meta = {
+        "imi": {"status": "ok", "fact_count": 0, "message": None},
+        "dl": {"status": "error", "fact_count": 0, "message": "dl parse error"},
+    }
+    rows = list(scan.iter_producer_errors(producers_meta, entity_ref=entity_ref))
+    assert rows == [("dl", "error", "dl parse error")]
+
+    mismatch_meta = {
+        "dl": {"status": "entity_ref_mismatch", "fact_count": 1, "message": None},
+    }
+    assert list(scan.iter_producer_errors(mismatch_meta, entity_ref=entity_ref)) == [
+        (
+            "dl",
+            "entity_ref_mismatch",
+            f"fact entity_ref differs from expected {entity_ref}",
+        )
+    ]
+
+
 def test_scan_errors_csv_records_all_error_types(tmp_path: Path) -> None:
     docs_dir = tmp_path / "documents"
     for sha, payload in [

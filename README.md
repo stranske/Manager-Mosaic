@@ -26,7 +26,7 @@ With runner dependencies installed, point `mosaic-run` at a folder of manager PD
 mosaic-run <manager_dir> --output <dir> [--fund-map <path>]
 ```
 
-Stdout is one JSON summary line (`documents`, `pages_written`, error counts, …); exit `0` when every fund and document succeeded, `1` when any fund or document error was recorded, or `2` when the folder is missing, has no PDFs, or producer packages from `runner-requirements.txt` are not installed (stderr names that file).
+Stdout is one JSON summary line (`documents`, `pages_written`, error counts, …); exit `0` when every fund and document succeeded, `1` when any fund or document error was recorded, or `2` when the folder is missing, has no PDFs, or producer packages from `runner-requirements.txt` are not installed (stderr names that file). Producer or document failures print one stderr line each in the form `<path>: <producer> <status>: <message>`.
 
 **Cross-document fee scan** — extract and count fee disagreements without importing or rendering:
 

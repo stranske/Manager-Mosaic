@@ -13,6 +13,7 @@ from types import ModuleType
 import pytest
 
 import manager_mosaic.run as run_module
+from manager_mosaic.documents import WORKER_VERSION
 from manager_mosaic.run import main
 
 _RUNNER_MODULES = frozenset(module for _, module in run_module._RUNNER_IMPORTS)
@@ -291,7 +292,9 @@ def test_failed_extraction_is_reported_and_stale_facts_are_ignored(
     result_path.write_text(json.dumps(result), encoding="utf-8")
 
     assert main(argv) == 1
-    counts = _stdout_counts(capsys)
+    captured = capsys.readouterr()
+    assert f"memo-2025-02-26-alpha.pdf: {status}: {status}" in captured.err
+    counts = json.loads(captured.out)
     assert counts["pages_written"] == 1
     assert counts["document_errors"] == 1
     summary = json.loads((out_dir / "run-summary.json").read_text())
@@ -304,6 +307,305 @@ def test_failed_extraction_is_reported_and_stale_facts_are_ignored(
     assert summary["funds_without_fee_facts"] == []
     assert not (out_dir / "funds" / "alpha_fund" / "alpha_fund.html").exists()
     assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
+
+
+def test_unreadable_result_json_is_a_document_error(
+    completed_two_fund_run: tuple[list[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv, out_dir = completed_two_fund_run
+    result_path = out_dir / "documents" / RI_SHA / "result.json"
+    invalid_result = "{invalid"
+    result_path.write_text(invalid_result, encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError) as decode_error:
+        json.loads(invalid_result)
+
+    def noop_extract_folder(*_: object, **__: object) -> dict[str, int]:
+        return {"documents": 2, "no_text_layer": 0}
+
+    monkeypatch.setattr(run_module, "extract_folder", noop_extract_folder)
+
+    assert main(argv) == 1
+
+    captured = capsys.readouterr()
+    assert "memo-2025-02-26-alpha.pdf: read_facts:" in captured.err
+    summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    assert summary["document_errors"]
+    [read_error] = [row for row in summary["document_errors"] if row.get("stage") == "read_facts"]
+    assert read_error["sha256"] == RI_SHA
+    expected_message = f"invalid JSON in result.json ({decode_error.value})"
+    assert read_error["message"] == expected_message
+    assert expected_message in captured.err
+
+
+@pytest.mark.parametrize("failed_status", ["error", "entity_ref_mismatch"])
+def test_one_producer_error_with_other_empty_facts_is_a_document_error(
+    failed_status: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """When only one producer fails but the document status stays ok, mosaic-run must exit 1."""
+    manager_dir = tmp_path / "Quiet Partners"
+    manager_dir.mkdir()
+    pdf_name = "letter-2025-03-31.pdf"
+    (manager_dir / pdf_name).write_bytes(
+        _text_pdf("Quarterly letter to investors. The portfolio was unchanged this quarter.")
+    )
+    out_dir = tmp_path / "run"
+    sha = hashlib.sha256((manager_dir / pdf_name).read_bytes()).hexdigest()
+    entity_ref = "fund:quiet_partners"
+    dl_message = "dl parse error" if failed_status == "error" else None
+    dl_producer_meta: dict[str, object] = {
+        "status": failed_status,
+        "fact_count": 1 if failed_status == "entity_ref_mismatch" else 0,
+        "message": dl_message,
+    }
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        doc_dir = output_path / "documents" / sha
+        imi_dir = doc_dir / "imi"
+        imi_dir.mkdir(parents=True)
+        (imi_dir / "facts.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "fact-set/v1",
+                    "producer": "stranske/Inv-Man-Intake",
+                    "dictionary_version": "1",
+                    "facts": [],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        dl_dir = doc_dir / "dl"
+        dl_dir.mkdir(parents=True)
+        (dl_dir / "facts.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "fact-set/v1",
+                    "producer": "stranske/Doc-Lineage",
+                    "dictionary_version": "1",
+                    "facts": [
+                        {
+                            "ontology_key": "fees.management_fee_rate",
+                            "as_of": "2025-03-31",
+                            "document_id": "letter",
+                            "value": 0.02,
+                        }
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result = {
+            "sha256": sha,
+            "entity_ref": entity_ref,
+            "as_of": "2025-03-31",
+            "as_of_basis": "filename",
+            "status": "ok",
+            "worker_version": WORKER_VERSION,
+            "producers": {
+                "dl": dl_producer_meta,
+                "imi": {"status": "ok", "fact_count": 0, "message": None},
+            },
+        }
+        (doc_dir / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        records = [
+            {
+                "sha256": sha,
+                "entity_ref": entity_ref,
+                "paths": [pdf_name],
+                "as_of": "2025-03-31",
+                "as_of_basis": "filename",
+                "fund_basis": "manager_folder",
+                "status": "ok",
+            }
+        ]
+        (output_path / "documents.json").write_text(
+            json.dumps(records, indent=2) + "\n", encoding="utf-8"
+        )
+        return {"documents": len(records), "no_text_layer": 0}
+
+    _patch_import_module(monkeypatch, blocked=frozenset())
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+
+    exit_code = main([str(manager_dir), "--output", str(out_dir)])
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    if failed_status == "error":
+        assert f"{pdf_name}: dl error: {dl_message}" in captured.err
+        expected_message = dl_message
+    else:
+        assert f"{pdf_name}: dl entity_ref_mismatch:" in captured.err
+        expected_message = f"fact entity_ref differs from expected {entity_ref}"
+    counts = json.loads(captured.out)
+    assert counts["document_errors"] == 1
+    assert counts["pages_written"] == 0
+    summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    assert summary["documents_without_fee_facts"] == []
+    [error] = summary["document_errors"]
+    assert error["sha256"] == sha
+    assert error["paths"] == [pdf_name]
+    assert error["producer"] == "dl"
+    assert error["status"] == failed_status
+    assert error["message"] == expected_message
+    assert summary["funds_without_fee_facts"] == []
+    fund_summary = json.loads(
+        (out_dir / "funds" / "quiet_partners" / "summary.json").read_text(encoding="utf-8")
+    )
+    assert fund_summary["document_errors"] == summary["document_errors"]
+
+
+def test_one_producer_error_with_surviving_fee_still_writes_page_and_exits_1(
+    completed_two_fund_run: tuple[list[str], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv, out_dir = completed_two_fund_run
+    dl_message = "dl parse error"
+    result_path = out_dir / "documents" / RI_SHA / "result.json"
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    result.setdefault("producers", {})
+    result["producers"]["dl"] = {"status": "error", "fact_count": 0, "message": dl_message}
+    result["producers"]["imi"] = result["producers"].get(
+        "imi", {"status": "ok", "fact_count": 1, "message": None}
+    )
+    result_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+
+    exit_code = main(argv)
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert "memo-2025-02-26-alpha.pdf: dl error: dl parse error" in captured.err
+    counts = json.loads(captured.out)
+    assert counts["document_errors"] == 1
+    assert counts["pages_written"] == 2
+    run_summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    [error] = run_summary["document_errors"]
+    assert error["sha256"] == RI_SHA
+    assert error["producer"] == "dl"
+    assert error["message"] == dl_message
+    assert run_summary["documents_without_fee_facts"] == []
+    alpha_summary = json.loads(
+        (out_dir / "funds" / "alpha_fund" / "summary.json").read_text(encoding="utf-8")
+    )
+    assert alpha_summary["page"] == "funds/alpha_fund/alpha_fund.html"
+    assert alpha_summary["document_errors"] == [error]
+    assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
+
+
+def test_entity_ref_mismatch_on_one_producer_is_a_document_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Quiet Partners"
+    manager_dir.mkdir()
+    pdf_name = "letter-2025-03-31.pdf"
+    (manager_dir / pdf_name).write_bytes(
+        _text_pdf("Quarterly letter to investors. The portfolio was unchanged this quarter.")
+    )
+    out_dir = tmp_path / "run"
+    sha = hashlib.sha256((manager_dir / pdf_name).read_bytes()).hexdigest()
+    entity_ref = "fund:quiet_partners"
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        doc_dir = output_path / "documents" / sha
+        imi_dir = doc_dir / "imi"
+        imi_dir.mkdir(parents=True)
+        (imi_dir / "facts.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "fact-set/v1",
+                    "producer": "stranske/Inv-Man-Intake",
+                    "dictionary_version": "1",
+                    "facts": [],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result = {
+            "sha256": sha,
+            "entity_ref": entity_ref,
+            "as_of": "2025-03-31",
+            "as_of_basis": "filename",
+            "status": "ok",
+            "worker_version": WORKER_VERSION,
+            "producers": {
+                "dl": {"status": "entity_ref_mismatch", "fact_count": 1, "message": None},
+                "imi": {"status": "ok", "fact_count": 0, "message": None},
+            },
+        }
+        (doc_dir / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        records = [
+            {
+                "sha256": sha,
+                "entity_ref": entity_ref,
+                "paths": [pdf_name],
+                "as_of": "2025-03-31",
+                "as_of_basis": "filename",
+                "fund_basis": "manager_folder",
+                "status": "ok",
+            }
+        ]
+        (output_path / "documents.json").write_text(
+            json.dumps(records, indent=2) + "\n", encoding="utf-8"
+        )
+        return {"documents": len(records), "no_text_layer": 0}
+
+    _patch_import_module(monkeypatch, blocked=frozenset())
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+
+    exit_code = main([str(manager_dir), "--output", str(out_dir)])
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    counts = json.loads(captured.out)
+    assert counts["document_errors"] == 1
+    assert counts["documents_without_fee_facts"] == 0
+    assert f"{pdf_name}: dl entity_ref_mismatch:" in captured.err
+    summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    assert summary["documents_without_fee_facts"] == []
+    [error] = summary["document_errors"]
+    assert error["producer"] == "dl"
+    assert error["status"] == "entity_ref_mismatch"
+    assert error["message"] == f"fact entity_ref differs from expected {entity_ref}"
+    fund_summary = json.loads(
+        (out_dir / "funds" / "quiet_partners" / "summary.json").read_text(encoding="utf-8")
+    )
+    assert fund_summary["document_errors"] == [error]
+
+
+def test_both_producers_succeed_leaves_summary_unchanged(
+    producers_installed: None,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del producers_installed
+    manager_dir = tmp_path / "EQT"
+    manager_dir.mkdir()
+    shutil.copy(RI_PDF, manager_dir / "memo-2025-02-26-bpea-ix.pdf")
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json", [("BPEA Private Equity Fund IX", ["bpea-ix", "bpea"])]
+    )
+    out_dir = tmp_path / "run"
+
+    exit_code = main([str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)])
+
+    assert exit_code == 0
+    counts = _stdout_counts(capsys)
+    assert counts["document_errors"] == 0
+    run_summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    assert run_summary["document_errors"] == []
+    fund_summary = json.loads(
+        (out_dir / "funds" / FUND_SLUG / "summary.json").read_text(encoding="utf-8")
+    )
+    assert "document_errors" not in fund_summary
+    assert fund_summary["page"] is not None
 
 
 def test_no_fee_rerun_clears_previous_page_and_summary(

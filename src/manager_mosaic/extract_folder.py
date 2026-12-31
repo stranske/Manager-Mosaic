@@ -68,6 +68,21 @@ def _read_result(path: Path) -> dict[str, Any] | None:
     return cast(dict[str, Any], payload)
 
 
+def _stored_result_is_corrupt(path: Path) -> bool:
+    """Return True when ``result.json`` exists but is not a JSON object."""
+    if not path.is_file():
+        return False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return True
+    return not isinstance(payload, dict)
+
+
+def _has_producer_output(doc_dir: Path) -> bool:
+    return any((doc_dir / sub / "facts.json").is_file() for sub in ("dl", "imi"))
+
+
 def _read_cover_date_cache(path: Path) -> dict[str, dict[str, Any]]:
     if not path.is_file():
         return {}
@@ -463,6 +478,23 @@ def extract_folder(
         doc_dir.mkdir(parents=True, exist_ok=True)
         result_path = doc_dir / _RESULT_NAME
         existing = _read_result(result_path)
+        if (
+            existing is None
+            and _stored_result_is_corrupt(result_path)
+            and _has_producer_output(doc_dir)
+        ):
+            records.append(
+                {
+                    "sha256": sha256,
+                    "paths": [str(p.relative_to(manager_path)) for p in sorted(paths)],
+                    "entity_ref": entity_ref,
+                    "fund_basis": fund_basis,
+                    "as_of": as_of,
+                    "as_of_basis": as_of_basis,
+                    "status": "ok",
+                }
+            )
+            continue
         if existing is not None and _cached_result_matches(
             existing,
             entity_ref=entity_ref,
