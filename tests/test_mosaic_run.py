@@ -334,7 +334,9 @@ def test_unreadable_result_json_is_a_document_error(
     assert summary["document_errors"]
     [read_error] = [row for row in summary["document_errors"] if row.get("stage") == "read_facts"]
     assert read_error["sha256"] == RI_SHA
-    assert read_error["message"] == str(decode_error.value)
+    expected_message = f"invalid JSON in result.json ({decode_error.value})"
+    assert read_error["message"] == expected_message
+    assert expected_message in captured.err
 
 
 @pytest.mark.parametrize("failed_status", ["error", "entity_ref_mismatch"])
