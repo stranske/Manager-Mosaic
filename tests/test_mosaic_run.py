@@ -498,13 +498,21 @@ def test_entity_ref_mismatch_on_one_producer_is_a_document_error(
     exit_code = main([str(manager_dir), "--output", str(out_dir)])
 
     assert exit_code == 1
+    captured = capsys.readouterr()
+    counts = json.loads(captured.out)
+    assert counts["document_errors"] == 1
+    assert counts["documents_without_fee_facts"] == 0
+    assert f"{pdf_name}: dl entity_ref_mismatch:" in captured.err
     summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    assert summary["documents_without_fee_facts"] == []
     [error] = summary["document_errors"]
     assert error["producer"] == "dl"
     assert error["status"] == "entity_ref_mismatch"
     assert error["message"] == f"fact entity_ref differs from expected {entity_ref}"
-    captured = capsys.readouterr()
-    assert f"{pdf_name}: dl entity_ref_mismatch:" in captured.err
+    fund_summary = json.loads(
+        (out_dir / "funds" / "quiet_partners" / "summary.json").read_text(encoding="utf-8")
+    )
+    assert fund_summary["document_errors"] == [error]
 
 
 def test_both_producers_succeed_leaves_summary_unchanged(
