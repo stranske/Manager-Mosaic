@@ -98,6 +98,8 @@ def _pdf_fee_locator_page_violation(evidence: dict[str, Any]) -> str | None:
 
 def _validate_statement_steps(
     bucket: Sequence[dict[str, Any]],
+    *,
+    allow_single_step_fragment: bool = False,
 ) -> list[dict[str, Any]]:
     has_steps = [("step" in fact and fact["step"] is not None) for fact in bucket]
     if len(bucket) == 1 and not has_steps[0]:
@@ -127,6 +129,9 @@ def _validate_statement_steps(
             )
 
     ordered = sorted(bucket, key=lambda fact: int(fact["step"]))
+    if allow_single_step_fragment and len(ordered) == 1:
+        return ordered
+
     actual_steps = [int(fact["step"]) for fact in ordered]
     expected_steps = list(range(len(ordered)))
     if actual_steps != expected_steps:
@@ -142,11 +147,38 @@ def _validate_statement_steps(
                 f"statement steps must be contiguous 0..{len(ordered) - 1}, got {actual_steps}",
             )
         )
+
+    first_occurrence_by_id: dict[str, tuple[int, Path | str]] = {}
+    for fact in ordered:
+        variable_id = fact.get("variable_id")
+        step = int(fact["step"])
+        if isinstance(variable_id, str) and variable_id:
+            facts_path = fact.get("_facts_path", "<facts>")
+            prior_occurrence = first_occurrence_by_id.get(variable_id)
+            if prior_occurrence is not None:
+                prior_step, prior_path = prior_occurrence
+                location = "in fact-set/v1 file"
+                if prior_path != facts_path:
+                    location = f"across fact-set/v1 files, including {prior_path}"
+                raise FactFileError(
+                    _format_fact_error(
+                        facts_path,
+                        variable_id,
+                        f"duplicate variable_id {variable_id!r} {location} "
+                        f"(statement steps {prior_step} and {step})",
+                    )
+                )
+            first_occurrence_by_id[variable_id] = (step, facts_path)
     return ordered
 
 
-def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
-    """Read and validate ``run_dir / 'facts.json'`` and its cited ``source/`` files."""
+def load_fact_file(
+    run_dir: Path, *, allow_single_step_fragment: bool = False
+) -> list[dict[str, Any]]:
+    """Read and validate a run's facts and cited sources.
+
+    The importer can allow a lone step to be completed and validated across run folders.
+    """
     run_path = Path(run_dir)
     facts_path = run_path / "facts.json"
     try:
@@ -438,7 +470,9 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
         buckets.setdefault(key, []).append(fact)
 
     for bucket in buckets.values():
-        ordered = _validate_statement_steps(bucket)
+        ordered = _validate_statement_steps(
+            bucket, allow_single_step_fragment=allow_single_step_fragment
+        )
         as_of_values = {fact["as_of"] for fact in ordered}
         if len(as_of_values) > 1:
             raise FactFileError(
@@ -696,7 +730,7 @@ def import_runs(run_dirs: Sequence[Path], output_dir: Path) -> dict[str, int]:
     """Import run folders, compare latest statements per producer, and write outputs."""
     all_facts: list[dict[str, Any]] = []
     for run_dir in run_dirs:
-        all_facts.extend(load_fact_file(Path(run_dir)))
+        all_facts.extend(load_fact_file(Path(run_dir), allow_single_step_fragment=True))
 
     if not all_facts:
         raise FactFileError("no facts found in input run folders")

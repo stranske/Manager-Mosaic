@@ -1501,16 +1501,140 @@ def test_noncanonical_entity_ref_is_rejected(
     assert not output_dir.exists()
 
 
-def test_duplicate_step_across_runs_names_the_offending_fact_file(
+def test_shared_variable_id_across_contiguous_statement_steps_is_rejected(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Steps 0 and 1 must not reuse the same ``variable_id`` within one statement."""
+    shared_var = _make_var_id("shared-tier-variable-id")
+    source_bytes = b"%PDF-1.4 two-tier management fee schedule\n"
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name="shared_variable_id_steps",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=source_bytes,
+        fact_specs=[
+            {
+                "variable_id": shared_var,
+                "evidence_fact_ref": shared_var,
+                "evidence_id": "ev:shared-tier:step0",
+                "value": 0.0155,
+                "as_reported_value": 1.55,
+                "as_reported_unit": "percent_per_year",
+                "as_of": "2024-06-30",
+                "step": 0,
+                "step_label": "Investment Period",
+                "page": 0,
+            },
+            {
+                "variable_id": shared_var,
+                "evidence_fact_ref": shared_var,
+                "evidence_id": "ev:shared-tier:step1",
+                "value": 0.0135,
+                "as_reported_value": 1.35,
+                "as_reported_unit": "percent_per_year",
+                "as_of": "2024-06-30",
+                "step": 1,
+                "step_label": "Post-Investment Period",
+                "page": 1,
+            },
+        ],
+    )
+    assert facts[0]["evidence"]["evidence_id"] != facts[1]["evidence"]["evidence_id"]
+    output_dir = tmp_path / "out"
+    facts_path = run_dir / "facts.json"
+
+    with pytest.raises(FactFileError, match="duplicate variable_id") as error:
+        load_fact_file(run_dir)
+    error_text = str(error.value)
+    assert shared_var in error_text
+    assert "in fact-set/v1 file (statement steps 0 and 1)" in error_text
+    assert str(facts_path) in error_text
+
+    with pytest.raises(FactFileError, match="duplicate variable_id"):
+        import_runs([run_dir], output_dir)
+    assert not output_dir.exists()
+
+    assert main([str(run_dir), "--output", str(output_dir)]) == 2
+    assert capsys.readouterr().err.strip() == str(error.value)
+    assert not output_dir.exists()
+
+
+def test_shared_variable_id_across_runs_statement_steps_is_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One statement split across run folders must still reject a reused ``variable_id``."""
+    shared_var = _make_var_id("cross-run-shared-tier-id")
+    source_bytes = b"%PDF-1.4 split-run two-tier schedule\n"
+    run_a, _, _ = _build_run_folder(
+        tmp_path,
+        name="cross_run_step0",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=source_bytes,
+        fact_specs=[
+            {
+                "variable_id": shared_var,
+                "evidence_fact_ref": shared_var,
+                "evidence_id": "ev:cross-run:step0",
+                "value": 0.0155,
+                "as_of": "2024-06-30",
+                "step": 0,
+            },
+        ],
+    )
+    run_b, _, facts_b = _build_run_folder(
+        tmp_path,
+        name="cross_run_step1",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=source_bytes,
+        fact_specs=[
+            {
+                "variable_id": shared_var,
+                "evidence_fact_ref": shared_var,
+                "evidence_id": "ev:cross-run:step1",
+                "value": 0.0135,
+                "as_of": "2024-06-30",
+                "step": 1,
+            },
+        ],
+    )
+    output_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match="duplicate variable_id") as error:
+        import_runs([run_a, run_b], output_dir)
+    assert not output_dir.exists()
+    error_text = str(error.value)
+    assert shared_var in error_text
+    assert "steps 0 and 1" in error_text
+    assert "across fact-set/v1 files" in error_text
+    assert str(run_a / "facts.json") in error_text
+    assert str(run_b / "facts.json") in error_text
+    assert facts_b[0]["variable_id"] == shared_var
+
+    assert main([str(run_a), str(run_b), "--output", str(output_dir)]) == 2
+    assert capsys.readouterr().err.strip() == str(error.value)
+    assert not output_dir.exists()
+
+
+@pytest.mark.parametrize("reuse_variable_id", [False, True], ids=["distinct-ids", "shared-id"])
+def test_duplicate_step_across_runs_names_the_offending_fact_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], reuse_variable_id: bool
+) -> None:
+    first_variable_id = _make_var_id("first-run-step-0")
+    second_variable_id = (
+        first_variable_id if reuse_variable_id else _make_var_id("duplicate-run-step-0")
+    )
     run_a, _, _ = _build_run_folder(
         tmp_path,
         name="first_run",
         producer="stranske/Doc-Lineage",
         source_filename="doc.pdf",
         source_bytes=b"shared management fee source",
-        fact_specs=[{"value": 0.0175, "as_of": "2024-06-30", "step": 0}],
+        fact_specs=[
+            {"value": 0.0175, "as_of": "2024-06-30", "step": 0, "variable_id": first_variable_id}
+        ],
     )
     run_b, _, facts_b = _build_run_folder(
         tmp_path,
@@ -1518,7 +1642,9 @@ def test_duplicate_step_across_runs_names_the_offending_fact_file(
         producer="stranske/Doc-Lineage",
         source_filename="doc.pdf",
         source_bytes=b"shared management fee source",
-        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30", "step": 0}],
+        fact_specs=[
+            {"value": 0.0125, "as_of": "2024-06-30", "step": 0, "variable_id": second_variable_id}
+        ],
     )
     output_dir = tmp_path / "out"
 
@@ -1528,6 +1654,33 @@ def test_duplicate_step_across_runs_names_the_offending_fact_file(
     assert facts_b[0]["variable_id"] in str(error.value)
 
     assert main([str(run_a), str(run_b), "--output", str(output_dir)]) == 2
+    assert capsys.readouterr().err.strip() == str(error.value)
+    assert not output_dir.exists()
+
+
+def test_import_rejects_nonzero_step_without_earlier_steps(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name="missing_first_step",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=b"management fee schedule",
+        fact_specs=[{"value": 0.0135, "as_of": "2024-06-30", "step": 1}],
+    )
+    output_dir = tmp_path / "out"
+    message = r"statement steps must be contiguous 0\.\.0, got \[1\]"
+
+    with pytest.raises(FactFileError, match=message) as error:
+        import_runs([run_dir], output_dir)
+    assert str(run_dir / "facts.json") in str(error.value)
+    assert facts[0]["variable_id"] in str(error.value)
+
+    with pytest.raises(FactFileError, match=message):
+        load_fact_file(run_dir)
+
+    assert main([str(run_dir), "--output", str(output_dir)]) == 2
     assert capsys.readouterr().err.strip() == str(error.value)
     assert not output_dir.exists()
 
