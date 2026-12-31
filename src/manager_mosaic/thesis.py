@@ -25,6 +25,71 @@ ThesisVerdict = Literal[
 ExpectedPattern = Literal["min", "max"]
 
 
+class ThesisClaimUnitMismatchError(ValueError):
+    """Latest-period facts cannot be graded because their units disagree with the claim."""
+
+    def __init__(
+        self,
+        *,
+        claim_id: str,
+        claim_unit: str | None,
+        fact_units: tuple[str | None, ...],
+        evidence_ids: tuple[str, ...],
+    ) -> None:
+        self.claim_id = claim_id
+        self.claim_unit = claim_unit
+        self.fact_units = fact_units
+        self.evidence_ids = evidence_ids
+        if claim_unit is not None:
+            message = (
+                f"claim {claim_id!r} requires unit {claim_unit!r}; "
+                f"latest-period evidence {', '.join(evidence_ids)} "
+                f"has incompatible unit(s): {', '.join(_format_fact_unit(u) for u in fact_units)}"
+            )
+        else:
+            units_label = ", ".join(_format_fact_unit(unit) for unit in fact_units)
+            message = (
+                f"claim {claim_id!r} has no unit; latest-period facts mix units "
+                f"({units_label}) across evidence {', '.join(evidence_ids)}"
+            )
+        super().__init__(message)
+
+
+def _format_fact_unit(unit: str | None) -> str:
+    if unit is None:
+        return "unitless"
+    return repr(unit)
+
+
+def _ensure_latest_fact_units_compatible(
+    claim: ThesisClaim, latest_facts: Sequence[FactRecord]
+) -> None:
+    if not latest_facts:
+        return
+    if claim.unit is not None:
+        offenders = [fact for fact in latest_facts if fact.unit != claim.unit]
+        if not offenders:
+            return
+        offender_units = tuple(dict.fromkeys(fact.unit for fact in offenders))
+        raise ThesisClaimUnitMismatchError(
+            claim_id=claim.claim_id,
+            claim_unit=claim.unit,
+            fact_units=offender_units,
+            evidence_ids=tuple(sorted(fact.evidence_id for fact in offenders)),
+        )
+
+    units_seen = {fact.unit for fact in latest_facts}
+    if len(units_seen) <= 1:
+        return
+    unit_order = tuple(sorted(units_seen, key=lambda unit: (unit is None, unit or "")))
+    raise ThesisClaimUnitMismatchError(
+        claim_id=claim.claim_id,
+        claim_unit=None,
+        fact_units=unit_order,
+        evidence_ids=tuple(sorted(fact.evidence_id for fact in latest_facts)),
+    )
+
+
 @dataclass(frozen=True)
 class ThesisClaim:
     claim_id: str
@@ -33,6 +98,7 @@ class ThesisClaim:
     fact_key: str
     expected_pattern: ExpectedPattern
     threshold: float
+    unit: str | None = None
 
     def __post_init__(self) -> None:
         _require_non_blank_id("claim_id", self.claim_id)
@@ -42,6 +108,8 @@ class ThesisClaim:
             raise ValueError(f"threshold must be a finite number, got {self.threshold!r}")
         if not math.isfinite(self.threshold):
             raise ValueError(f"threshold must be finite, got {self.threshold!r}")
+        if self.unit is not None and (not isinstance(self.unit, str) or not self.unit.strip()):
+            raise ValueError(f"unit must be a non-empty string when provided, got {self.unit!r}")
 
 
 @dataclass(frozen=True)
@@ -113,6 +181,7 @@ def evaluate_claim(
             ) from exc
     latest_period = max(key for key, _ in period_keys)
     latest_facts = [fact for key, fact in period_keys if key == latest_period]
+    _ensure_latest_fact_units_compatible(claim, latest_facts)
     if claim.expected_pattern == "min":
         contradicted = [fact.value < claim.threshold for fact in latest_facts]
     elif claim.expected_pattern == "max":
