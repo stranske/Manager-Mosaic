@@ -9,6 +9,7 @@ import re
 import shutil
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -842,6 +843,116 @@ def test_same_date_disagreement_is_listed_in_summary_and_stderr(
             "shown_instead": "c" * 64,
         }
     ]
+
+
+def _apply_document_supersedes_to_payload(
+    replacement_payload: dict[str, Any], old_payload: dict[str, Any]
+) -> None:
+    replacement = replacement_payload["facts"][0]
+    replacement.pop("supersedes_variable_id", None)
+    old_sha = str(old_payload["facts"][0]["document_id"]).removeprefix("document:")
+    evidence = replacement["evidence"]
+    evidence["document_ref"] = {
+        "sha256": evidence["source_id"],
+        "doc_key": f"manager:demo/internal_diligence_report/{replacement['as_of']}",
+        "doc_type": "internal_diligence_report",
+        "page": evidence["locator"]["page"],
+        "text_basis": "native",
+        "supersedes": old_sha,
+        "supersession_evidence": {
+            "mechanism": "owner_assertion",
+            "detail": "Corrected staff memo supersedes prior NJ filing bytes.",
+        },
+    }
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["replacement", "unlinked"])
+def test_document_supersedes_beats_document_id_in_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    import manager_mosaic.run as run_module
+
+    manager_dir = tmp_path / "EQT"
+    manager_dir.mkdir()
+    out_dir = tmp_path / "run"
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json", [("BPEA Private Equity Fund IX", ["bpea-ix"])]
+    )
+    as_of = "2025-01-23"
+    producer = "stranske/Doc-Lineage"
+    old_payload = json.loads((NJ_PDF.parents[1] / "facts.json").read_text(encoding="utf-8"))
+    new_payload = json.loads((RI_PDF.parents[1] / "facts.json").read_text(encoding="utf-8"))
+    if linked:
+        _apply_document_supersedes_to_payload(new_payload, old_payload)
+    else:
+        replacement = new_payload["facts"][0]
+        replacement.pop("supersedes_variable_id", None)
+        evidence = replacement.get("evidence")
+        if isinstance(evidence, dict):
+            document_ref = evidence.get("document_ref")
+            if isinstance(document_ref, dict):
+                document_ref.pop("supersedes", None)
+                document_ref.pop("supersession_evidence", None)
+    assert new_payload["facts"][0]["document_id"] < old_payload["facts"][0]["document_id"]
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        records = []
+        for sha, pdf, payload in ((NJ_SHA, NJ_PDF, old_payload), (RI_SHA, RI_PDF, new_payload)):
+            run_dir = output_path / "documents" / sha / "dl"
+            (run_dir / "source").mkdir(parents=True)
+            shutil.copy(pdf, run_dir / "source")
+            payload = json.loads(json.dumps(payload))
+            payload["producer"] = producer
+            for fact in payload["facts"]:
+                fact["as_of"] = as_of
+            (run_dir / "facts.json").write_text(json.dumps(payload), encoding="utf-8")
+            records.append(
+                {
+                    "sha256": sha,
+                    "entity_ref": f"fund:{FUND_SLUG}",
+                    "paths": [str(manager_path / pdf.name)],
+                    "as_of": as_of,
+                    "status": "ok",
+                }
+            )
+        (output_path / "documents.json").write_text(json.dumps(records), encoding="utf-8")
+        return {"documents": len(records), "no_text_layer": 0}
+
+    run_stage = run_module._run_stage
+
+    def render_stub(command: list[str]) -> tuple[int, str, str]:
+        if command[2] == "deliverable_render.cli.render_html":
+            Path(command[command.index("--out") + 1]).write_text("<html></html>", encoding="utf-8")
+            return 0, "", ""
+        return run_stage(command)
+
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+    monkeypatch.setattr(run_module, "_run_stage", render_stub)
+
+    assert main([str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]) == 0
+
+    fund_dir = out_dir / "funds" / FUND_SLUG
+    summary = json.loads((fund_dir / "summary.json").read_text(encoding="utf-8"))
+    records = (fund_dir / "mosaic" / "mosaic-records.jsonl").read_text(encoding="utf-8")
+    facts = [
+        record
+        for record in map(json.loads, records.splitlines())
+        if record["record_type"] == "fact"
+    ]
+    assert {(fact["document_id"], fact["status"]) for fact in facts} == {
+        (f"document:{RI_SHA}", "asserted"),
+        (f"document:{NJ_SHA}", "superseded" if linked else "asserted"),
+    }
+    if linked:
+        assert summary["statements_not_shown"] == [
+            {"sha256": NJ_SHA, "producer": producer, "as_of": as_of, "shown_instead": RI_SHA}
+        ]
+        assert summary["same_date_conflicts"] == []
+    else:
+        assert summary["statements_not_shown"] == []
+        assert summary["same_date_conflicts"] == [
+            {"producer": producer, "as_of": as_of, "documents": [RI_SHA, NJ_SHA]}
+        ]
 
 
 @pytest.mark.parametrize("linked", [True, False], ids=["replacement", "unlinked"])

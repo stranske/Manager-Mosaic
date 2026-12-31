@@ -421,26 +421,55 @@ def _statement_variable_ids(statement: dict[str, Any]) -> set[str]:
     }
 
 
+_SHA256_DIGEST_RE = re.compile(r"^[a-f0-9]{64}$")
+
+
+def _document_supersedes_digest(fact: dict[str, Any]) -> str | None:
+    """Return a validated ``document_ref.supersedes`` digest when paired with evidence."""
+    evidence = fact.get("evidence")
+    if not isinstance(evidence, dict):
+        return None
+    document_ref = evidence.get("document_ref")
+    if not isinstance(document_ref, dict):
+        return None
+    supersession_evidence = document_ref.get("supersession_evidence")
+    supersedes = document_ref.get("supersedes")
+    if not isinstance(supersedes, str) or not _SHA256_DIGEST_RE.fullmatch(supersedes):
+        return None
+    if not isinstance(supersession_evidence, dict):
+        return None
+    return supersedes
+
+
 def _candidates_after_explicit_replacement(
     candidates: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Drop statements explicitly replaced by another candidate in the same bucket."""
     statements_by_variable: dict[str, set[int]] = {}
+    statements_by_document_id: dict[str, set[int]] = {}
     for index, statement in enumerate(candidates):
         for variable_id in _statement_variable_ids(statement):
             statements_by_variable.setdefault(variable_id, set()).add(index)
+        document_id = statement.get("document_id")
+        if isinstance(document_id, str) and document_id:
+            statements_by_document_id.setdefault(document_id, set()).add(index)
 
     replaced: set[int] = set()
     for index, statement in enumerate(candidates):
         for fact in statement.get("facts", ()):
             link = fact.get("supersedes_variable_id")
-            if not isinstance(link, str):
-                continue
-            # Honor a link only when it names exactly one other statement; an
-            # ambiguous link falls through to the (as_of, document_id) selection.
-            targets = statements_by_variable.get(link, set()) - {index}
-            if len(targets) == 1:
-                replaced.update(targets)
+            if isinstance(link, str):
+                # Honor a link only when it names exactly one other statement; an
+                # ambiguous link falls through to the (as_of, document_id) selection.
+                targets = statements_by_variable.get(link, set()) - {index}
+                if len(targets) == 1:
+                    replaced.update(targets)
+            digest = _document_supersedes_digest(fact)
+            if digest is not None:
+                target_doc = f"document:{digest}"
+                doc_targets = statements_by_document_id.get(target_doc, set()) - {index}
+                if len(doc_targets) == 1:
+                    replaced.update(doc_targets)
 
     remaining = [statement for index, statement in enumerate(candidates) if index not in replaced]
     # A replacement cycle removes every candidate; fall back to the tie-break.
