@@ -15,6 +15,7 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 from manager_mosaic.importer import (
+    SUPPORTED_DICTIONARY_VERSION,
     TERMS,
     FactFileError,
     _candidates_after_explicit_replacement,
@@ -25,6 +26,7 @@ from manager_mosaic.importer import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+TERMS_JSON_PATH = REPO_ROOT / "docs" / "contracts" / "dictionary" / "terms.json"
 UPSTREAM_DIR = REPO_ROOT / "tests" / "fixtures" / "upstream"
 MOSAIC_CORE_SCHEMA_PATH = (
     REPO_ROOT / "docs" / "contracts" / "schemas" / "mosaic-core-v1.schema.json"
@@ -40,6 +42,135 @@ def _make_var_id(seed: str) -> str:
     return f"var:{hashlib.sha256(seed.encode('utf-8')).hexdigest()}"
 
 
+def test_supported_dictionary_version_matches_terms_json() -> None:
+    terms = json.loads(TERMS_JSON_PATH.read_text(encoding="utf-8"))
+    assert terms["version"] == SUPPORTED_DICTIONARY_VERSION
+
+
+@pytest.mark.parametrize(
+    "case_name",
+    [
+        "missing_dictionary_version",
+        "unsupported_dictionary_version",
+        "missing_tracked_variable_schema_version",
+        "unsupported_tracked_variable_schema_version",
+    ],
+)
+def test_version_mismatch_refusals_name_field_and_facts_file(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    case_name: str,
+) -> None:
+    bad_var_id = _make_var_id(f"version:{case_name}")
+    base_specs = [{"variable_id": bad_var_id, "value": 0.0125, "as_of": "2024-06-30"}]
+
+    if case_name == "missing_dictionary_version":
+        run_dir, _, _ = _build_run_folder(
+            tmp_path,
+            name=case_name,
+            producer="stranske/Doc-Lineage",
+            source_filename="doc.pdf",
+            source_bytes=b"bytes-version",
+            fact_specs=base_specs,
+            include_dictionary_version=False,
+        )
+        field_fragment = "dictionary_version"
+        expect_var_id = False
+    elif case_name == "unsupported_dictionary_version":
+        run_dir, _, _ = _build_run_folder(
+            tmp_path,
+            name=case_name,
+            producer="stranske/Doc-Lineage",
+            source_filename="doc.pdf",
+            source_bytes=b"bytes-version",
+            fact_specs=base_specs,
+            dictionary_version="9",
+        )
+        field_fragment = "dictionary_version"
+        expect_var_id = False
+    elif case_name == "missing_tracked_variable_schema_version":
+        run_dir, _, _ = _build_run_folder(
+            tmp_path,
+            name=case_name,
+            producer="stranske/Doc-Lineage",
+            source_filename="doc.pdf",
+            source_bytes=b"bytes-version",
+            fact_specs=[{**base_specs[0], "omit_tracked_variable_schema_version": True}],
+        )
+        field_fragment = "schema_version"
+        expect_var_id = True
+    elif case_name == "unsupported_tracked_variable_schema_version":
+        run_dir, _, _ = _build_run_folder(
+            tmp_path,
+            name=case_name,
+            producer="stranske/Doc-Lineage",
+            source_filename="doc.pdf",
+            source_bytes=b"bytes-version",
+            fact_specs=[
+                {
+                    **base_specs[0],
+                    "tracked_variable_schema_version": "tracked-variable/v2",
+                }
+            ],
+        )
+        field_fragment = "schema_version"
+        expect_var_id = True
+    else:
+        raise AssertionError(f"Unhandled case {case_name}")
+
+    facts_path = run_dir / "facts.json"
+    out_dir = tmp_path / f"out_{case_name}"
+
+    with pytest.raises(FactFileError) as exc_info:
+        load_fact_file(run_dir)
+    error_text = str(exc_info.value)
+    assert str(facts_path) in error_text
+    assert field_fragment in error_text
+    if expect_var_id:
+        assert bad_var_id in error_text
+
+    rc = main([str(run_dir), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert str(facts_path) in captured.err
+    assert field_fragment in captured.err
+    if expect_var_id:
+        assert bad_var_id in captured.err
+    assert not out_dir.exists()
+
+
+def test_mixed_batch_with_unsupported_dictionary_version_writes_no_output(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_good, _, _ = _build_run_folder(
+        tmp_path,
+        name="valid_run",
+        producer="stranske/Doc-Lineage",
+        source_filename="good.pdf",
+        source_bytes=b"valid-run-bytes",
+        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30"}],
+    )
+    run_bad, _, _ = _build_run_folder(
+        tmp_path,
+        name="bad_dictionary",
+        producer="stranske/Inv-Man-Intake",
+        source_filename="bad.pdf",
+        source_bytes=b"bad-run-bytes",
+        fact_specs=[{"value": 0.02, "as_of": "2026-03-04"}],
+        dictionary_version="9",
+    )
+    out_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match="dictionary_version"):
+        import_runs([run_good, run_bad], out_dir)
+    assert not out_dir.exists()
+
+    assert main([str(run_good), str(run_bad), "--output", str(out_dir)]) == 2
+    assert "dictionary_version" in capsys.readouterr().err
+    assert not out_dir.exists()
+
+
 def _build_run_folder(
     base_dir: Path,
     *,
@@ -49,6 +180,8 @@ def _build_run_folder(
     source_bytes: bytes,
     fact_specs: list[dict[str, Any]],
     schema_version: str = "fact-set/v1",
+    dictionary_version: str = "1",
+    include_dictionary_version: bool = True,
 ) -> tuple[Path, str, list[dict[str, Any]]]:
     """Create a run folder containing ``source/<source_filename>`` and ``facts.json``."""
     run_dir = base_dir / name
@@ -75,7 +208,6 @@ def _build_run_folder(
             },
         )
         fact: dict[str, Any] = {
-            "schema_version": "tracked-variable/v1",
             "variable_id": variable_id,
             "ontology_key": spec.get("ontology_key", "fees.management_fee_rate"),
             "entity_ref": spec.get("entity_ref", FUND_REF),
@@ -97,14 +229,21 @@ def _build_run_folder(
             fact["step_label"] = spec["step_label"]
         if "supersedes_variable_id" in spec:
             fact["supersedes_variable_id"] = spec["supersedes_variable_id"]
+        if spec.get("omit_tracked_variable_schema_version"):
+            pass
+        else:
+            fact["schema_version"] = spec.get(
+                "tracked_variable_schema_version", "tracked-variable/v1"
+            )
         facts.append(fact)
 
     payload: dict[str, Any] = {
         "schema_version": schema_version,
         "producer": producer,
-        "dictionary_version": "1",
         "facts": facts,
     }
+    if include_dictionary_version:
+        payload["dictionary_version"] = dictionary_version
     (run_dir / "facts.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return run_dir, source_sha, facts
 
