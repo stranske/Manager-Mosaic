@@ -87,14 +87,22 @@ def test_duplicated_entry_endpoints_report_duplicate_not_inversion(duplicate_las
         payload["periods"].extend(
             [dict(template, id="late", sort=3), duplicate],
         )
+        duplicate_index = 3
     else:
         payload["periods"].extend(
             [duplicate, dict(template, id="late", sort=3)],
         )
+        duplicate_index = 2
     payload["entries"][0]["first"] = "2025Q2"
     payload["entries"][0]["last"] = "2025Q1"
-    broken = Store.from_dict(payload)
+    raw_duplicate = "identifier '2025Q1' defined twice"
+    raw_violations = validate_payload(payload)
+    assert [(v.record_id, v.message) for v in raw_violations] == [
+        (f"$.periods[{duplicate_index}].id", raw_duplicate)
+    ]
+    assert all("after last period" not in v.message for v in raw_violations)
 
+    broken = Store.from_dict(payload)
     violations = validate(broken)
 
     message = "identifier '2025Q1' defined twice in periods"
