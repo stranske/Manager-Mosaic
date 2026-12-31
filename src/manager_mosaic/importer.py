@@ -24,6 +24,10 @@ TERMS: dict[str, dict[str, str]] = {
     }
 }
 
+SUPPORTED_FACT_SET_SCHEMA_VERSION = "fact-set/v1"
+SUPPORTED_DICTIONARY_VERSION = "1"
+SUPPORTED_TRACKED_VARIABLE_SCHEMA_VERSION = "tracked-variable/v1"
+
 _REQUIRED_FACT_FIELDS: tuple[str, ...] = (
     "variable_id",
     "ontology_key",
@@ -159,9 +163,17 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
         raise FactFileError(f"{facts_path}: root must be a JSON object")
 
     schema_version = payload.get("schema_version")
-    if schema_version != "fact-set/v1":
+    if schema_version != SUPPORTED_FACT_SET_SCHEMA_VERSION:
         raise FactFileError(
-            f"{facts_path}: schema_version must be 'fact-set/v1', got {schema_version!r}"
+            f"{facts_path}: schema_version must be {SUPPORTED_FACT_SET_SCHEMA_VERSION!r}, "
+            f"got {schema_version!r}"
+        )
+
+    dictionary_version = payload.get("dictionary_version")
+    if dictionary_version != SUPPORTED_DICTIONARY_VERSION:
+        raise FactFileError(
+            f"{facts_path}: dictionary_version must be {SUPPORTED_DICTIONARY_VERSION!r}, "
+            f"got {dictionary_version!r}"
         )
 
     producer = payload.get("producer")
@@ -181,6 +193,17 @@ def load_fact_file(run_dir: Path) -> list[dict[str, Any]]:
             raise FactFileError(f"{facts_path} (index={index}): fact entry must be a JSON object")
 
         variable_id = raw_fact.get("variable_id")
+        fact_schema_version = raw_fact.get("schema_version")
+        if fact_schema_version != SUPPORTED_TRACKED_VARIABLE_SCHEMA_VERSION:
+            raise FactFileError(
+                _format_fact_error(
+                    facts_path,
+                    variable_id,
+                    f"schema_version must be {SUPPORTED_TRACKED_VARIABLE_SCHEMA_VERSION!r}, "
+                    f"got {fact_schema_version!r}",
+                )
+            )
+
         for field_name in _REQUIRED_FACT_FIELDS:
             if field_name not in raw_fact:
                 raise FactFileError(
