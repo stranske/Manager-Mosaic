@@ -1412,6 +1412,10 @@ def test_shared_variable_id_across_contiguous_statement_steps_is_rejected(
     assert "steps 0 and 1" in error_text
     assert str(facts_path) in error_text
 
+    with pytest.raises(FactFileError, match="duplicate variable_id"):
+        import_runs([run_dir], output_dir)
+    assert not output_dir.exists()
+
     assert main([str(run_dir), "--output", str(output_dir)]) == 2
     assert capsys.readouterr().err.strip() == str(error.value)
     assert not output_dir.exists()
