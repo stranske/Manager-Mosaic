@@ -1508,6 +1508,33 @@ def test_duplicate_step_across_runs_names_the_offending_fact_file(
     assert not output_dir.exists()
 
 
+def test_import_rejects_nonzero_step_without_earlier_steps(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir, _, facts = _build_run_folder(
+        tmp_path,
+        name="missing_first_step",
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=b"management fee schedule",
+        fact_specs=[{"value": 0.0135, "as_of": "2024-06-30", "step": 1}],
+    )
+    output_dir = tmp_path / "out"
+    message = r"statement steps must be contiguous 0\.\.0, got \[1\]"
+
+    with pytest.raises(FactFileError, match=message) as error:
+        import_runs([run_dir], output_dir)
+    assert str(run_dir / "facts.json") in str(error.value)
+    assert facts[0]["variable_id"] in str(error.value)
+
+    with pytest.raises(FactFileError, match=message):
+        load_fact_file(run_dir)
+
+    assert main([str(run_dir), "--output", str(output_dir)]) == 2
+    assert capsys.readouterr().err.strip() == str(error.value)
+    assert not output_dir.exists()
+
+
 def test_render_store_layout(tmp_path: Path) -> None:
     run_a, run_b, sha_a, sha_b, input_facts = _build_two_producer_runs(tmp_path)
     out_dir = tmp_path / "out"
