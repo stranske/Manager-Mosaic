@@ -244,6 +244,19 @@ def test_none_period_sort_does_not_abort_validation() -> None:
     )
 
 
+def test_bad_period_sort_skips_only_entry_range_check() -> None:
+    broken = _typed_sort(None)
+    broken = replace(
+        broken,
+        entries=(replace(broken.entries[0], first="2025Q2", last="2025Q1"),),
+    )
+
+    violations = validate(broken)
+
+    assert any(v.record_id == "2025Q1" and "sort must be" in v.message for v in violations)
+    assert all("after last period" not in v.message for v in violations)
+
+
 def test_nonnumeric_period_sorts_are_violations_without_aborting() -> None:
     for bad_sort in ("2025Q1", True, {}, []):
         payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))

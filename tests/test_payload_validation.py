@@ -272,6 +272,9 @@ def test_bad_sort_skips_only_range_check(payload: dict[str, Any]) -> None:
     assert any(v.record_id == "$.periods[0].sort" for v in violations)
     assert any(v.record_id == "$.entries[0].status" for v in violations)
     assert all("after last period" not in v.message for v in violations)
+    with pytest.raises(ValueError) as error:
+        Store.from_dict(payload)
+    assert "after last period" not in str(error.value)
 
 
 @pytest.mark.parametrize("bad", [None, [], "text", 3])
