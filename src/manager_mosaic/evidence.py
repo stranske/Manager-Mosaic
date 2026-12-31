@@ -36,6 +36,10 @@ def validate_evidence_object(payload: Any) -> list[str]:
         violations.append(
             "excerpt key must be present (string or explicit null); positional anchors alone are insufficient"
         )
+    if is_object:
+        evidence_id = payload.get("evidence_id")
+        if isinstance(evidence_id, str) and not evidence_id.strip():
+            violations.append(f"evidence_id must be a non-blank string, got {evidence_id!r}")
 
     validator = Draft202012Validator(load_evidence_schema())
     for error in sorted(validator.iter_errors(payload), key=lambda item: list(item.path)):

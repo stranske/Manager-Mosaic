@@ -399,6 +399,50 @@ def test_evaluate_claim_evaluates_mosaic_import_as_of_facts(tmp_path: Path) -> N
     )
 
 
+def test_imported_opaque_primary_evidence_id_reconstructs_fact_record_unchanged(
+    tmp_path: Path,
+) -> None:
+    """Opaque hash evidence IDs from fee fixtures round-trip through FactRecord unchanged."""
+    upstream_dir = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "upstream"
+    run_dir = upstream_dir / "doc-lineage"
+    input_facts = json.loads((run_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    expected_records = [
+        FactRecord(
+            fact_key=fact["ontology_key"],
+            entity_ref=fact["entity_ref"],
+            period=f"as_of:{fact['as_of']}",
+            value=fact["value"],
+            evidence_id=fact["evidence"]["evidence_id"],
+            unit=fact.get("unit"),
+        )
+        for fact in input_facts
+    ]
+
+    output_dir = tmp_path / "mosaic-out"
+    import_runs([run_dir], output_dir)
+
+    imported_records: list[FactRecord] = []
+    for line in (output_dir / "mosaic-records.jsonl").read_text(encoding="utf-8").splitlines():
+        record = json.loads(line)
+        if record.get("record_type") != "fact":
+            continue
+        imported_records.append(
+            FactRecord(
+                fact_key=record["fact_key"],
+                entity_ref=record["entity_ref"],
+                period=record["period"],
+                value=record["value"],
+                evidence_id=record["primary_evidence_id"],
+                unit=record.get("unit"),
+            )
+        )
+
+    assert imported_records
+    assert sorted(imported_records, key=lambda fact: fact.evidence_id) == sorted(
+        expected_records, key=lambda fact: fact.evidence_id
+    )
+
+
 def test_period_chronology_key_maps_quarters_and_as_of_dates() -> None:
     assert period_chronology_key("2025Q1") == date(2025, 3, 31)
     assert period_chronology_key("2025-Q2") == date(2025, 6, 30)

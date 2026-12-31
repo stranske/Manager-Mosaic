@@ -2110,6 +2110,53 @@ def test_evidence_document_ref_omitted_is_accepted(tmp_path: Path) -> None:
     assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
 
 
+def test_fee_import_refuses_whitespace_only_primary_evidence_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad_var_id = _make_var_id("whitespace_evidence_id")
+    fee_fact = _fixture_fact(_INV_MAN_REAL)
+    fee_fact["variable_id"] = bad_var_id
+    fee_fact["evidence"]["evidence_id"] = "  "
+    fee_fact["evidence"]["fact_ref"] = bad_var_id
+    run_dir = _write_run_from_fixture_source(
+        tmp_path,
+        "whitespace_evidence_id",
+        fixture_dir=_INV_MAN_REAL,
+        producer="stranske/Inv-Man-Intake",
+        facts=[fee_fact],
+    )
+    out_dir = tmp_path / "out"
+
+    with pytest.raises(FactFileError, match=bad_var_id) as exc_info:
+        import_runs([run_dir], out_dir)
+    assert "evidence_id must be a non-blank string" in str(exc_info.value)
+    assert not out_dir.exists()
+
+    assert main([str(run_dir), "--output", str(out_dir)]) == 2
+    captured = capsys.readouterr()
+    assert bad_var_id in captured.err
+    assert "evidence_id must be a non-blank string" in captured.err
+    assert not out_dir.exists()
+
+
+def test_opaque_primary_evidence_id_survives_import_unchanged(tmp_path: Path) -> None:
+    run_dir = UPSTREAM_DIR / "doc-lineage"
+    input_facts = json.loads((run_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    out_dir = tmp_path / "out"
+
+    counts = import_runs([run_dir], out_dir)
+
+    assert counts == {"groups": 1, "facts": len(input_facts), "discrepancies": 0}
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    fact_records = [rec for rec in records if rec["record_type"] == "fact"]
+    imported_by_evidence_id = {
+        rec["primary_evidence_id"]: rec["primary_evidence_id"] for rec in fact_records
+    }
+    for fact in input_facts:
+        evidence_id = fact["evidence"]["evidence_id"]
+        assert imported_by_evidence_id[evidence_id] == evidence_id
+
+
 def test_two_tier_valid_reported_percentages_still_import(tmp_path: Path) -> None:
     run_dir, _, _ = _build_run_folder(
         tmp_path,
