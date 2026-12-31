@@ -144,22 +144,27 @@ def _validate_statement_steps(
             )
         )
 
-    variable_id_by_step: dict[str, int] = {}
+    first_occurrence_by_id: dict[str, tuple[int, Path | str]] = {}
     for fact in ordered:
         variable_id = fact.get("variable_id")
         step = int(fact["step"])
         if isinstance(variable_id, str) and variable_id:
-            prior_step = variable_id_by_step.get(variable_id)
-            if prior_step is not None:
+            facts_path = fact.get("_facts_path", "<facts>")
+            prior_occurrence = first_occurrence_by_id.get(variable_id)
+            if prior_occurrence is not None:
+                prior_step, prior_path = prior_occurrence
+                location = "in fact-set/v1 file"
+                if prior_path != facts_path:
+                    location = f"across fact-set/v1 files, including {prior_path}"
                 raise FactFileError(
                     _format_fact_error(
-                        fact.get("_facts_path", "<facts>"),
+                        facts_path,
                         variable_id,
-                        f"duplicate variable_id {variable_id!r} in fact-set/v1 file "
+                        f"duplicate variable_id {variable_id!r} {location} "
                         f"(statement steps {prior_step} and {step})",
                     )
                 )
-            variable_id_by_step[variable_id] = step
+            first_occurrence_by_id[variable_id] = (step, facts_path)
     return ordered
 
 

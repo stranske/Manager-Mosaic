@@ -1409,7 +1409,7 @@ def test_shared_variable_id_across_contiguous_statement_steps_is_rejected(
         load_fact_file(run_dir)
     error_text = str(error.value)
     assert shared_var in error_text
-    assert "steps 0 and 1" in error_text
+    assert "in fact-set/v1 file (statement steps 0 and 1)" in error_text
     assert str(facts_path) in error_text
 
     with pytest.raises(FactFileError, match="duplicate variable_id"):
@@ -1469,6 +1469,8 @@ def test_shared_variable_id_across_runs_statement_steps_is_rejected(
     error_text = str(error.value)
     assert shared_var in error_text
     assert "steps 0 and 1" in error_text
+    assert "across fact-set/v1 files" in error_text
+    assert str(run_a / "facts.json") in error_text
     assert str(run_b / "facts.json") in error_text
     assert facts_b[0]["variable_id"] == shared_var
 
