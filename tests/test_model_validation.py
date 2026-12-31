@@ -281,6 +281,7 @@ def test_bad_period_sort_skips_only_entry_range_check() -> None:
 
     raw_violations = validate_payload(payload)
     assert any(v.record_id == "$.periods[0].sort" for v in raw_violations)
+    assert any(v.record_id == "$.entries[0].status" for v in raw_violations)
     assert all("after last period" not in v.message for v in raw_violations)
     with pytest.raises(ValueError) as error:
         Store.from_dict(payload)
