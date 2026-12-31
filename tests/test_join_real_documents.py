@@ -109,6 +109,9 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
         ("2025-02-26", doc_lineage_doc_id.removeprefix("document:"), 2),
         ("2025-01-23", inv_man_doc_id.removeprefix("document:"), 3),
     ]
+    assert all("basis" not in rec for rec in fact_records)
+    assert "(inferred)" not in entry["thesis"]
+    assert all("inferred by" not in mention["text"] for mention in entry["mentions"])
 
 
 def test_real_documents_inferred_step_zero_keeps_provenance(tmp_path: Path) -> None:
@@ -118,6 +121,7 @@ def test_real_documents_inferred_step_zero_keeps_provenance(tmp_path: Path) -> N
     payload = json.loads(facts_path.read_text(encoding="utf-8"))
     step0 = next(fact for fact in payload["facts"] if fact.get("step") == 0)
     assert step0["value"] == 0.0155
+    step0_variable_id = step0["variable_id"]
     step0_evidence = copy.deepcopy(step0["evidence"])
     step0["status"] = "inferred"
     facts_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -127,13 +131,20 @@ def test_real_documents_inferred_step_zero_keeps_provenance(tmp_path: Path) -> N
     counts = import_runs([copied_run, inv_run], out_dir)
     assert counts == {"groups": 1, "facts": 3, "discrepancies": 1}
 
-    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    facts_jsonl = out_dir / "mosaic-records.jsonl"
+    records = _load_jsonl(facts_jsonl)
     fact_records = [rec for rec in records if rec["record_type"] == "fact"]
     inferred_records = [rec for rec in fact_records if rec.get("basis") == "inferred"]
     assert len(inferred_records) == 1
-    assert inferred_records[0]["value"] == 0.0155
-    assert inferred_records[0]["status"] == "asserted"
-    assert all(rec.get("basis") != "inferred" for rec in fact_records if rec["value"] != 0.0155)
+    inferred_fact = inferred_records[0]
+    assert inferred_fact["value"] == 0.0155
+    assert inferred_fact["status"] == "asserted"
+    assert inferred_fact["basis"] == "inferred"
+    assert inferred_fact["primary_evidence_id"] == step0_evidence["evidence_id"]
+    assert inferred_fact["source_variable_id"] == step0_variable_id
+    assert all(
+        "basis" not in rec for rec in fact_records if rec["fact_id"] != inferred_fact["fact_id"]
+    )
 
     store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
     (entry,) = store["entries"]

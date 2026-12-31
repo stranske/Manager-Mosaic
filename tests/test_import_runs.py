@@ -663,7 +663,8 @@ def test_superseded_source_inferred_fact_keeps_basis_in_jsonl(tmp_path: Path) ->
         for rec in fact_records
         if rec["status"] == "superseded" and rec["document_id"] == doc_id_17
     )
-    assert superseded_inferred.get("basis") == "inferred"
+    assert superseded_inferred["status"] == "superseded"
+    assert superseded_inferred["basis"] == "inferred"
     assert superseded_inferred["source_variable_id"] == fee_17["variable_id"]
     assert all(
         rec.get("basis") != "inferred" for rec in fact_records if rec["status"] == "asserted"
