@@ -321,10 +321,20 @@ def run_manager(
         if result_path.is_file():
             try:
                 result_payload = json.loads(result_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+            except OSError as exc:
                 note_document_error(
                     fund,
                     {**document, "stage": "read_facts", "message": str(exc)},
+                )
+                result_payload = None
+            except json.JSONDecodeError as exc:
+                note_document_error(
+                    fund,
+                    {
+                        **document,
+                        "stage": "read_facts",
+                        "message": f"invalid JSON in result.json ({exc})",
+                    },
                 )
                 result_payload = None
             if isinstance(result_payload, dict) and isinstance(
