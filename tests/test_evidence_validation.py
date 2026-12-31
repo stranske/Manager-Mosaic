@@ -90,7 +90,7 @@ def test_validate_evidence_object_reports_violations_at_mixed_depths() -> None:
     }
     violations = validate_evidence_object(payload)
 
-    assert len(violations) == 5
+    assert len(violations) == 6
     assert any("non-empty" in message for message in violations)
     assert any("telepathy" in message for message in violations)
     assert any("too short" in message for message in violations)
@@ -253,6 +253,43 @@ def test_evidence_with_entity_ref_but_no_document_ref_is_valid() -> None:
         "entity_ref": "fund:summit_arc",
     }
     assert validate_evidence_object(payload) == []
+
+
+def _minimal_valid_payload(**overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev-1",
+        "fact_ref": "strategy.asset_class",
+        "source_id": "doc-1",
+        "method": "parser",
+        "excerpt": "Quoted source text supporting the fact.",
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.mark.parametrize("evidence_id", ["  ", "\t"])
+def test_validate_evidence_object_reports_whitespace_only_evidence_id(
+    evidence_id: str,
+) -> None:
+    violations = validate_evidence_object(_minimal_valid_payload(evidence_id=evidence_id))
+    assert violations == [
+        f"evidence_id must be a non-blank string, got {evidence_id!r}",
+    ]
+
+
+def test_validate_evidence_object_reports_whitespace_id_and_missing_excerpt() -> None:
+    violations = validate_evidence_object(
+        {
+            "schema_version": "evidence-object/v1",
+            "evidence_id": "  ",
+            "fact_ref": "strategy.asset_class",
+            "source_id": "doc-1",
+            "method": "parser",
+        }
+    )
+    assert any("evidence_id must be a non-blank string" in message for message in violations)
+    assert any("excerpt" in message for message in violations)
 
 
 def test_evidence_with_both_entity_ref_and_document_ref_is_valid() -> None:

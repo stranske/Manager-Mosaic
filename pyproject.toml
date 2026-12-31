@@ -33,7 +33,7 @@ dev = [
     "ruff==0.17.8",
     "mypy==2.5.0",
     "black==26.12.0",
-    "types-jsonschema==4.26.0.20261006",
+    "types-jsonschema==4.26.0.20261224",
     "PyYAML",
 ]
 
@@ -120,6 +120,7 @@ line-length = 100
 target-version = ["py313"]
 
 [tool.uv]
+constraint-dependencies = ["coverage==7.18.1"]
 # Managed by stranske/Workflows (scripts/sync_dev_dependencies.py): lock refreshes
 # take no release younger than this; Workflows-pinned dev tools are exempt.
 exclude-newer = "3 days"
