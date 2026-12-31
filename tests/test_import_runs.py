@@ -1477,16 +1477,23 @@ def test_shared_variable_id_across_runs_statement_steps_is_rejected(
     assert not output_dir.exists()
 
 
+@pytest.mark.parametrize("reuse_variable_id", [False, True], ids=["distinct-ids", "shared-id"])
 def test_duplicate_step_across_runs_names_the_offending_fact_file(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], reuse_variable_id: bool
 ) -> None:
+    first_variable_id = _make_var_id("first-run-step-0")
+    second_variable_id = (
+        first_variable_id if reuse_variable_id else _make_var_id("duplicate-run-step-0")
+    )
     run_a, _, _ = _build_run_folder(
         tmp_path,
         name="first_run",
         producer="stranske/Doc-Lineage",
         source_filename="doc.pdf",
         source_bytes=b"shared management fee source",
-        fact_specs=[{"value": 0.0175, "as_of": "2024-06-30", "step": 0}],
+        fact_specs=[
+            {"value": 0.0175, "as_of": "2024-06-30", "step": 0, "variable_id": first_variable_id}
+        ],
     )
     run_b, _, facts_b = _build_run_folder(
         tmp_path,
@@ -1494,7 +1501,9 @@ def test_duplicate_step_across_runs_names_the_offending_fact_file(
         producer="stranske/Doc-Lineage",
         source_filename="doc.pdf",
         source_bytes=b"shared management fee source",
-        fact_specs=[{"value": 0.0125, "as_of": "2024-06-30", "step": 0}],
+        fact_specs=[
+            {"value": 0.0125, "as_of": "2024-06-30", "step": 0, "variable_id": second_variable_id}
+        ],
     )
     output_dir = tmp_path / "out"
 
