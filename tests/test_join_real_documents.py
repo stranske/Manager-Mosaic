@@ -142,7 +142,7 @@ def test_real_documents_inferred_step_zero_keeps_provenance(tmp_path: Path) -> N
     mention = mentions_for_155[0]
     assert mention["src"] == step0_evidence
     assert "inferred by" in mention["text"]
-    assert "1.55% a year (investment period), inferred by stranske/Doc-Lineage" == mention["text"]
+    assert mention["text"] == "1.55% a year (investment period), inferred by stranske/Doc-Lineage"
 
     other_mentions = [m for m in entry["mentions"] if m.get("value") != 0.0155]
     assert all("inferred by" not in m["text"] for m in other_mentions)
