@@ -74,6 +74,15 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
     doc_ids = {rec["document_id"] for rec in fact_records}
     assert doc_ids == {doc_lineage_doc_id, inv_man_doc_id}
 
+    doc_lineage_facts = [
+        rec
+        for rec in fact_records
+        if rec["producer"] == "stranske/Doc-Lineage" and rec["document_id"] == doc_lineage_doc_id
+    ]
+    assert len(doc_lineage_facts) == 2
+    tier_variable_ids = {rec["source_variable_id"] for rec in doc_lineage_facts}
+    assert len(tier_variable_ids) == 2
+
     for rec in fact_records:
         if rec["producer"] == "stranske/Doc-Lineage":
             assert rec["document_id"] == doc_lineage_doc_id

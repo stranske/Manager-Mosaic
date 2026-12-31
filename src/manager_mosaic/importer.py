@@ -123,6 +123,9 @@ def _validate_statement_steps(
             )
 
     ordered = sorted(bucket, key=lambda fact: int(fact["step"]))
+    if len(ordered) == 1:
+        return ordered
+
     actual_steps = [int(fact["step"]) for fact in ordered]
     expected_steps = list(range(len(ordered)))
     if actual_steps != expected_steps:
@@ -138,6 +141,23 @@ def _validate_statement_steps(
                 f"statement steps must be contiguous 0..{len(ordered) - 1}, got {actual_steps}",
             )
         )
+
+    variable_id_by_step: dict[str, int] = {}
+    for fact in ordered:
+        variable_id = fact.get("variable_id")
+        step = int(fact["step"])
+        if isinstance(variable_id, str) and variable_id:
+            prior_step = variable_id_by_step.get(variable_id)
+            if prior_step is not None:
+                raise FactFileError(
+                    _format_fact_error(
+                        fact.get("_facts_path", "<facts>"),
+                        variable_id,
+                        f"duplicate variable_id {variable_id!r} in fact-set/v1 file "
+                        f"(statement steps {prior_step} and {step})",
+                    )
+                )
+            variable_id_by_step[variable_id] = step
     return ordered
 
 
