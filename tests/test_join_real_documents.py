@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import json
 import shutil
@@ -108,6 +109,47 @@ def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> No
         ("2025-02-26", doc_lineage_doc_id.removeprefix("document:"), 2),
         ("2025-01-23", inv_man_doc_id.removeprefix("document:"), 3),
     ]
+
+
+def test_real_documents_inferred_step_zero_keeps_provenance(tmp_path: Path) -> None:
+    copied_run = tmp_path / "doc-lineage-inferred-step0"
+    shutil.copytree(UPSTREAM_DIR / "doc-lineage-real-documents", copied_run)
+    facts_path = copied_run / "facts.json"
+    payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    step0 = next(fact for fact in payload["facts"] if fact.get("step") == 0)
+    assert step0["value"] == 0.0155
+    step0_evidence = copy.deepcopy(step0["evidence"])
+    step0["status"] = "inferred"
+    facts_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    inv_run = UPSTREAM_DIR / "inv-man-intake-real-documents"
+    out_dir = tmp_path / "out"
+    counts = import_runs([copied_run, inv_run], out_dir)
+    assert counts == {"groups": 1, "facts": 3, "discrepancies": 1}
+
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    fact_records = [rec for rec in records if rec["record_type"] == "fact"]
+    inferred_records = [rec for rec in fact_records if rec.get("basis") == "inferred"]
+    assert len(inferred_records) == 1
+    assert inferred_records[0]["value"] == 0.0155
+    assert inferred_records[0]["status"] == "asserted"
+    assert all(rec.get("basis") != "inferred" for rec in fact_records if rec["value"] != 0.0155)
+
+    store = json.loads((out_dir / "render-store.json").read_text(encoding="utf-8"))
+    (entry,) = store["entries"]
+    mentions_for_155 = [m for m in entry["mentions"] if m.get("value") == 0.0155]
+    assert len(mentions_for_155) == 1
+    mention = mentions_for_155[0]
+    assert mention["src"] == step0_evidence
+    assert "inferred by" in mention["text"]
+    assert "1.55% a year (investment period), inferred by stranske/Doc-Lineage" == mention["text"]
+
+    other_mentions = [m for m in entry["mentions"] if m.get("value") != 0.0155]
+    assert all("inferred by" not in m["text"] for m in other_mentions)
+    assert all("stated by" in m["text"] for m in other_mentions)
+
+    assert "1.55% a year (inferred)" in entry["thesis"]
+    assert entry["thesis"].count("(inferred)") == 1
 
 
 def test_valid_reported_percentage_displays_as_reported(tmp_path: Path) -> None:
