@@ -408,6 +408,137 @@ def _bpea_explicit_replacement_runs(
     return run_17, run_155, run_im, fee_17, fee_155, fee_17["document_id"], fee_155["document_id"]
 
 
+def _apply_document_supersedes_link(fee_new: dict[str, Any], fee_old: dict[str, Any]) -> None:
+    """Wire ``document_ref.supersedes`` to the older statement's document digest (no variable link)."""
+    fee_new.pop("supersedes_variable_id", None)
+    evidence = fee_new["evidence"]
+    if not isinstance(evidence, dict):
+        raise TypeError("fee_new evidence must be a dict")
+    old_sha = str(fee_old["document_id"]).removeprefix("document:")
+    locator = evidence.get("locator")
+    page = locator.get("page", 0) if isinstance(locator, dict) else 0
+    evidence["document_ref"] = {
+        "sha256": evidence["source_id"],
+        "doc_key": f"manager:demo/internal_diligence_report/{fee_new['as_of']}",
+        "doc_type": "internal_diligence_report",
+        "page": page,
+        "text_basis": "native",
+        "supersedes": old_sha,
+        "supersession_evidence": {
+            "mechanism": "owner_assertion",
+            "detail": "Corrected staff memo supersedes prior NJ filing bytes.",
+        },
+    }
+
+
+def _clear_document_supersedes_link(fee_new: dict[str, Any]) -> None:
+    evidence = fee_new.get("evidence")
+    if not isinstance(evidence, dict):
+        return
+    document_ref = evidence.get("document_ref")
+    if not isinstance(document_ref, dict):
+        return
+    document_ref.pop("supersedes", None)
+    document_ref.pop("supersession_evidence", None)
+    if (len(document_ref) == 1 and "sha256" in document_ref) or not document_ref:
+        evidence.pop("document_ref", None)
+
+
+def _bpea_document_supersession_runs(
+    tmp_path: Path,
+    *,
+    link_replacement: bool,
+) -> tuple[Path, Path, Path, dict[str, Any], dict[str, Any], str, str]:
+    """BPEA fee pair linked by ``document_ref.supersedes`` instead of ``supersedes_variable_id``."""
+    fee_17 = _fixture_fact(_INV_MAN_REAL)
+    fee_155 = _fixture_fact(_DOC_LINEAGE_REAL)
+    fee_17["entity_ref"] = BPEA_ENTITY
+    fee_17["as_of"] = _EXPLICIT_REPLACE_AS_OF
+    fee_155["entity_ref"] = BPEA_ENTITY
+    fee_155["as_of"] = _EXPLICIT_REPLACE_AS_OF
+    fee_155.pop("supersedes_variable_id", None)
+    if link_replacement:
+        _apply_document_supersedes_link(fee_155, fee_17)
+    else:
+        _clear_document_supersedes_link(fee_155)
+
+    run_17 = _write_run_from_fixture_source(
+        tmp_path,
+        "run_dl_fee_17",
+        fixture_dir=_INV_MAN_REAL,
+        producer="stranske/Doc-Lineage",
+        facts=[fee_17],
+    )
+    run_155 = _write_run_from_fixture_source(
+        tmp_path,
+        "run_dl_fee_155",
+        fixture_dir=_DOC_LINEAGE_REAL,
+        producer="stranske/Doc-Lineage",
+        facts=[fee_155],
+    )
+    run_im = tmp_path / "run_inv_man"
+    shutil.copytree(_INV_MAN_REAL, run_im)
+    return run_17, run_155, run_im, fee_17, fee_155, fee_17["document_id"], fee_155["document_id"]
+
+
+@pytest.mark.parametrize("run_order", ["new_first", "old_first"], ids=["new-first", "old-first"])
+def test_document_supersedes_beats_document_id_tiebreak(tmp_path: Path, run_order: str) -> None:
+    run_17, run_155, run_im, fee_17, fee_155, doc_id_17, doc_id_155 = (
+        _bpea_document_supersession_runs(tmp_path, link_replacement=True)
+    )
+    assert doc_id_17 > doc_id_155
+
+    ordered_runs = (
+        [run_155, run_17, run_im] if run_order == "new_first" else [run_17, run_155, run_im]
+    )
+    out_dir = tmp_path / f"out_{run_order}"
+    counts = import_runs(ordered_runs, out_dir)
+    assert counts == {"groups": 1, "facts": 3, "discrepancies": 1}
+
+    records = _load_jsonl(out_dir / "mosaic-records.jsonl")
+    fact_records = [rec for rec in records if rec["record_type"] == "fact"]
+    discrepancy = [rec for rec in records if rec["record_type"] == "discrepancy"][0]
+
+    old_dl_record = next(
+        rec
+        for rec in fact_records
+        if rec["producer"] == "stranske/Doc-Lineage" and rec["document_id"] == doc_id_17
+    )
+    new_record = next(
+        rec for rec in fact_records if rec["source_variable_id"] == fee_155["variable_id"]
+    )
+    im_record = next(rec for rec in fact_records if rec["producer"] == "stranske/Inv-Man-Intake")
+    assert old_dl_record["status"] == "superseded"
+    assert new_record["status"] == "asserted"
+    assert im_record["status"] == "asserted"
+    assert discrepancy["fact_ids"] == sorted([new_record["fact_id"], im_record["fact_id"]])
+
+    run_unlinked, run_unlinked_155, run_unlinked_im, _, _, _, _ = _bpea_document_supersession_runs(
+        tmp_path / f"control_{run_order}", link_replacement=False
+    )
+    unlinked_runs = (
+        [run_unlinked_155, run_unlinked, run_unlinked_im]
+        if run_order == "new_first"
+        else [run_unlinked, run_unlinked_155, run_unlinked_im]
+    )
+    out_unlinked = tmp_path / f"out_unlinked_{run_order}"
+    assert import_runs(unlinked_runs, out_unlinked) == {
+        "groups": 1,
+        "facts": 3,
+        "discrepancies": 1,
+    }
+    unlinked_records = _load_jsonl(out_unlinked / "mosaic-records.jsonl")
+    unlinked_facts = [rec for rec in unlinked_records if rec["record_type"] == "fact"]
+    assert {rec["status"] for rec in unlinked_facts} == {"asserted"}
+    (unlinked_discrepancy,) = [
+        rec for rec in unlinked_records if rec["record_type"] == "discrepancy"
+    ]
+    assert unlinked_discrepancy["comparison_bases"] == ["same_date"]
+    assert unlinked_discrepancy["fact_ids"] == sorted(rec["fact_id"] for rec in unlinked_facts)
+    assert (run_17 / "source").exists()
+    assert list((run_17 / "source").iterdir())
+
+
 @pytest.mark.parametrize("run_order", ["new_first", "old_first"], ids=["new-first", "old-first"])
 def test_explicit_replacement_beats_document_id_tiebreak(tmp_path: Path, run_order: str) -> None:
     run_17, run_155, run_im, fee_17, fee_155, doc_id_17, doc_id_155 = (
@@ -515,6 +646,38 @@ def test_candidates_after_explicit_replacement_drops_superseded_statement(
         [superseded_statement, replacement_statement, untargeted_statement]
     )
     assert remaining == [replacement_statement, untargeted_statement]
+
+
+def test_candidates_after_explicit_replacement_honors_document_ref_supersedes() -> None:
+    old_sha = "a" * 64
+    new_sha = "b" * 64
+    superseded_statement = {
+        "document_id": f"document:{old_sha}",
+        "facts": [{"variable_id": _make_var_id("old")}],
+    }
+    replacement_statement = {
+        "document_id": f"document:{new_sha}",
+        "facts": [
+            {
+                "variable_id": _make_var_id("new"),
+                "evidence": {
+                    "source_id": new_sha,
+                    "document_ref": {
+                        "sha256": new_sha,
+                        "supersedes": old_sha,
+                        "supersession_evidence": {
+                            "mechanism": "owner_assertion",
+                            "detail": "later bytes",
+                        },
+                    },
+                },
+            }
+        ],
+    }
+    remaining = _candidates_after_explicit_replacement(
+        [superseded_statement, replacement_statement]
+    )
+    assert remaining == [replacement_statement]
 
 
 def test_ambiguous_supersedes_link_uses_document_id_tiebreak(tmp_path: Path) -> None:
