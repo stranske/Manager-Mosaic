@@ -61,6 +61,9 @@ def test_ensure_producers_importorskip_when_missing_outside_ci(
     """Test that _ensure_producers_installed raises pytest.skip.Exception via importorskip when missing outside CI."""
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("ORCH_LOCAL_RUNTIME", raising=False)
+    monkeypatch.delenv("ORCH_STATE_DIR", raising=False)
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
     monkeypatch.setattr(sys.modules["tests.conftest"], "_producers_ready", lambda: False)
 
     def fail_importorskip(module: str, **kwargs: object) -> None:
@@ -106,6 +109,9 @@ def test_ensure_producers_skips_when_one_submodule_import_fails(
     # We're outside CI and outside runtime acceptance.
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("ORCH_LOCAL_RUNTIME", raising=False)
+    monkeypatch.delenv("ORCH_STATE_DIR", raising=False)
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
 
     # Clear any cached imports for the producer modules
     for module_name in _PRODUCER_MODULES:
