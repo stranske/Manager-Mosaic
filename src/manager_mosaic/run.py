@@ -195,6 +195,7 @@ def _run_fund(
     entity_ref: str,
     statements: list[dict[str, Any]],
     output_path: Path,
+    document_errors: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Import and render one fund. Return ``(summary, error or None)``."""
     slug = entity_ref.split(":", 1)[-1]
@@ -216,6 +217,8 @@ def _run_fund(
         "same_date_conflicts": _same_date_conflicts(statements),
         "page": None,
     }
+    if document_errors:
+        summary["document_errors"] = document_errors
     if not statements:
         _write_json(fund_dir / "summary.json", summary)
         return summary, None
@@ -284,18 +287,28 @@ def run_manager(
     funds: dict[str, dict[str, Any]] = {}
     document_errors: list[dict[str, Any]] = []
     documents_without_fee_facts: list[dict[str, Any]] = []
+
+    def note_document_error(fund: dict[str, Any], row: dict[str, Any]) -> None:
+        document_errors.append(row)
+        fund["document_errors"].append(row)
+        fund["has_document_errors"] = True
+
     for record in records:
         entity_ref = record["entity_ref"]
         fund = funds.get(entity_ref)
         if fund is None:
             fund_name, _, _ = resolve_fund(Path(record["paths"][0]), manager_path.name, fund_map)
-            fund = {"name": fund_name, "statements": [], "has_document_errors": False}
+            fund = {
+                "name": fund_name,
+                "statements": [],
+                "has_document_errors": False,
+                "document_errors": [],
+            }
             funds[entity_ref] = fund
         document = {key: record[key] for key in ("sha256", "paths", "entity_ref")}
         status = record["status"]
         if status in _EXTRACTION_FAILURES:
-            document_errors.append({**document, "stage": "extract", "status": status})
-            fund["has_document_errors"] = True
+            note_document_error(fund, {**document, "stage": "extract", "status": status})
             continue
         if status == "no_text_layer":
             continue
@@ -317,16 +330,16 @@ def run_manager(
         for sub, sub_status, message in scan.iter_producer_errors(
             producers_meta, entity_ref=entity_ref
         ):
-            document_errors.append(
+            note_document_error(
+                fund,
                 {
                     **document,
                     "stage": "extract",
                     "producer": sub,
                     "status": sub_status,
                     "message": message,
-                }
+                },
             )
-            fund["has_document_errors"] = True
         for sub in _PRODUCER_DIRS:
             if scan.producer_has_error_status(producers_meta.get(sub) if producers_meta else None):
                 continue
@@ -334,10 +347,10 @@ def run_manager(
             try:
                 producer, fee_facts = _read_fee_facts(run_dir)
             except (OSError, ValueError) as exc:
-                document_errors.append(
-                    {**document, "stage": "read_facts", "producer": sub, "message": str(exc)}
+                note_document_error(
+                    fund,
+                    {**document, "stage": "read_facts", "producer": sub, "message": str(exc)},
                 )
-                fund["has_document_errors"] = True
                 continue
             if not fee_facts:
                 continue
@@ -375,6 +388,7 @@ def run_manager(
             entity_ref=entity_ref,
             statements=fund["statements"],
             output_path=output_path,
+            document_errors=fund["document_errors"] or None,
         )
         if error is not None:
             fund_errors.append(error)
@@ -950,6 +964,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "document_errors": len(summary["document_errors"]),
         "documents_without_fee_facts": len(summary["documents_without_fee_facts"]),
     }
+    for row in summary["document_errors"]:
+        line = scan.format_run_document_error_stderr(row)
+        if line:
+            print(line, file=sys.stderr)
     print(json.dumps(counts, sort_keys=True))
     return 1 if summary["fund_errors"] or summary["document_errors"] else 0
 
