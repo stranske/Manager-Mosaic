@@ -311,11 +311,17 @@ def test_failed_extraction_is_reported_and_stale_facts_are_ignored(
 
 def test_unreadable_result_json_is_a_document_error(
     completed_two_fund_run: tuple[list[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     argv, out_dir = completed_two_fund_run
     result_path = out_dir / "documents" / RI_SHA / "result.json"
     result_path.write_text("{invalid", encoding="utf-8")
+
+    def noop_extract_folder(*_: object, **__: object) -> dict[str, int]:
+        return {"documents": 2, "no_text_layer": 0}
+
+    monkeypatch.setattr(run_module, "extract_folder", noop_extract_folder)
 
     assert main(argv) == 1
 
