@@ -13,6 +13,7 @@ from types import ModuleType
 import pytest
 
 import manager_mosaic.run as run_module
+from manager_mosaic.documents import WORKER_VERSION
 from manager_mosaic.run import main
 
 _RUNNER_MODULES = frozenset(module for _, module in run_module._RUNNER_IMPORTS)
@@ -304,6 +305,88 @@ def test_failed_extraction_is_reported_and_stale_facts_are_ignored(
     assert summary["funds_without_fee_facts"] == []
     assert not (out_dir / "funds" / "alpha_fund" / "alpha_fund.html").exists()
     assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
+
+
+def test_one_producer_error_with_other_empty_facts_is_a_document_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """When only one producer fails but the document status stays ok, mosaic-run must exit 1."""
+    manager_dir = tmp_path / "Quiet Partners"
+    manager_dir.mkdir()
+    pdf_name = "letter-2025-03-31.pdf"
+    (manager_dir / pdf_name).write_bytes(
+        _text_pdf("Quarterly letter to investors. The portfolio was unchanged this quarter.")
+    )
+    out_dir = tmp_path / "run"
+    sha = hashlib.sha256((manager_dir / pdf_name).read_bytes()).hexdigest()
+    entity_ref = "fund:quiet_partners"
+    dl_message = "dl parse error"
+
+    def fake_extract_folder(manager_path: Path, output_path: Path, **_: object) -> dict[str, int]:
+        doc_dir = output_path / "documents" / sha
+        imi_dir = doc_dir / "imi"
+        imi_dir.mkdir(parents=True)
+        (imi_dir / "facts.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "fact-set/v1",
+                    "producer": "stranske/Inv-Man-Intake",
+                    "dictionary_version": "1",
+                    "facts": [],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result = {
+            "sha256": sha,
+            "entity_ref": entity_ref,
+            "as_of": "2025-03-31",
+            "as_of_basis": "filename",
+            "status": "ok",
+            "worker_version": WORKER_VERSION,
+            "producers": {
+                "dl": {"status": "error", "fact_count": 0, "message": dl_message},
+                "imi": {"status": "ok", "fact_count": 0, "message": None},
+            },
+        }
+        (doc_dir / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        records = [
+            {
+                "sha256": sha,
+                "entity_ref": entity_ref,
+                "paths": [pdf_name],
+                "as_of": "2025-03-31",
+                "as_of_basis": "filename",
+                "fund_basis": "manager_folder",
+                "status": "ok",
+            }
+        ]
+        (output_path / "documents.json").write_text(
+            json.dumps(records, indent=2) + "\n", encoding="utf-8"
+        )
+        return {"documents": len(records), "no_text_layer": 0}
+
+    _patch_import_module(monkeypatch, blocked=frozenset())
+    monkeypatch.setattr(run_module, "extract_folder", fake_extract_folder)
+
+    exit_code = main([str(manager_dir), "--output", str(out_dir)])
+
+    assert exit_code == 1
+    counts = _stdout_counts(capsys)
+    assert counts["document_errors"] == 1
+    assert counts["pages_written"] == 0
+    summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    assert summary["documents_without_fee_facts"] == []
+    [error] = summary["document_errors"]
+    assert error["sha256"] == sha
+    assert error["paths"] == [pdf_name]
+    assert error["producer"] == "dl"
+    assert error["status"] == "error"
+    assert error["message"] == dl_message
+    assert summary["funds_without_fee_facts"] == []
 
 
 def test_no_fee_rerun_clears_previous_page_and_summary(
