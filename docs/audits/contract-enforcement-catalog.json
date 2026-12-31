@@ -672,6 +672,38 @@
       "probe_name": "test_thesis_claim_rejects_non_finite_threshold"
     },
     {
+      "source": "src/manager_mosaic/thesis.py:ThesisClaimUnitMismatchError",
+      "classification": "already-correct",
+      "rule": "Latest-period facts with incompatible units fail before grading; error names claim, units, and evidence IDs (CF-4).",
+      "issues": [],
+      "probe": "tests/test_thesis_monitoring.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [
+        "CF-4"
+      ],
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md",
+        "docs/contracts/mosaic-core-v1.md"
+      ],
+      "probe_name": "test_evaluate_claim_rejects_latest_fact_whose_unit_differs_from_claim"
+    },
+    {
+      "source": "src/manager_mosaic/thesis.py:ThesisClaimUnitMismatchError.__init__",
+      "classification": "already-correct",
+      "rule": "Unit-mismatch exception preserves claim id, declared unit, fact units, and evidence ids (CF-4).",
+      "issues": [],
+      "probe": "tests/test_thesis_monitoring.py",
+      "owner": "Manager-Mosaic",
+      "core_functions": [
+        "CF-4"
+      ],
+      "contracts": [
+        "docs/PRODUCT_CONTRACT.md",
+        "docs/contracts/mosaic-core-v1.md"
+      ],
+      "probe_name": "test_evaluate_claim_rejects_equivalent_fees_in_differing_units_without_rescaling"
+    },
+    {
       "source": "src/manager_mosaic/thesis.py:ThesisCheck",
       "classification": "confirmed-bug",
       "rule": "Existing accepted101 owns caller-supplied basis propagation; verdict/threshold/latest-period rules pass existing tests.",
