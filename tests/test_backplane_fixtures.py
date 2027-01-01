@@ -86,7 +86,12 @@ def test_consumer_cli_validates_evidence_fixture(
 
 @pytest.mark.parametrize(
     ("published_at", "conformant"),
-    [("2024-02-29T12:00:00Z", True), ("2024-02-30T12:00:00Z", False)],
+    [
+        pytest.param("2024-02-29T12:00:00Z", True, id="leap-day-utc"),
+        pytest.param("2024-02-29T12:00:00+05:30", True, id="numeric-offset"),
+        pytest.param("2024-02-30T12:00:00Z", False, id="invalid-calendar-date"),
+        pytest.param("2024-02-29T12:00:00", False, id="missing-offset"),
+    ],
 )
 def test_identity_map_cli_validates_published_timestamp(
     published_at: str, conformant: bool, tmp_path: Path
