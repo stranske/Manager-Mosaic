@@ -212,6 +212,23 @@ def test_ambiguous_period_keeps_duplicate_diagnostic(
         ]
 
 
+def test_duplicate_entry_endpoint_with_agreeing_sorts_skips_inversion(
+    payload: dict[str, Any],
+) -> None:
+    q1, q2 = payload["periods"]
+    payload["periods"].append(dict(q1))
+    payload["entries"][0].update(first=q2["id"], last=q1["id"])
+
+    raw_violations = validate_payload(payload)
+    typed_violations = validate(Store.from_dict(payload))
+
+    duplicate = "identifier '2025Q1' defined twice"
+    assert [(v.record_id, v.message) for v in raw_violations] == [("$.periods[2].id", duplicate)]
+    assert [(v.record_id, v.message) for v in typed_violations] == [
+        ("2025Q1", f"{duplicate} in periods")
+    ]
+
+
 def test_entry_inversion_is_reported_with_an_unrelated_duplicate_period(
     payload: dict[str, Any],
 ) -> None:
