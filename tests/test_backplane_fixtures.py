@@ -86,6 +86,58 @@ def test_consumer_cli_validates_evidence_fixture(
 
 @pytest.mark.usefixtures("without_optional_date_time_checker")
 @pytest.mark.parametrize(
+    ("filename", "timestamp_field"), [("run.json", "recorded_at"), ("manifest.json", "created_at")]
+)
+@pytest.mark.parametrize(
+    ("timestamp", "conformant"),
+    [
+        pytest.param("2024-02-29T12:00:00.123+05:30", True, id="valid-timestamp"),
+        pytest.param("2024-02-30T12:00:00Z", False, id="invalid-calendar-date"),
+    ],
+)
+def test_consumer_cli_validates_ingested_timestamp_without_optional_provider(
+    filename: str, timestamp_field: str, timestamp: str, conformant: bool, tmp_path: Path
+) -> None:
+    fixture = FIXTURES.parent / "upstream" / "doc-lineage" / filename
+    document = json.loads(fixture.read_text(encoding="utf-8"))
+    document[timestamp_field] = timestamp
+    input_path = tmp_path / filename
+    input_path.write_text(json.dumps(document), encoding="utf-8")
+    report_path = tmp_path / "report.json"
+
+    exit_code = validate_run_contract(
+        [
+            str(input_path),
+            "--schema-dir",
+            str(SCHEMAS),
+            "--registry",
+            str(ROOT / "config" / "backplane_participants.json"),
+            "--repo",
+            "stranske/Manager-Mosaic",
+            "--report-json",
+            str(report_path),
+        ]
+    )
+
+    assert exit_code == (0 if conformant else 1)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["role"] == "consumer"
+    assert report["skipped"] is False
+    assert report["conformant"] is conformant
+    assert report["violations"] == (
+        []
+        if conformant
+        else [
+            {
+                "path": f"/{timestamp_field}",
+                "message": f"ingested-as-{document['schema_version']}: (format)",
+            }
+        ]
+    )
+
+
+@pytest.mark.usefixtures("without_optional_date_time_checker")
+@pytest.mark.parametrize(
     ("published_at", "conformant"),
     [
         pytest.param("2024-02-29T12:00:00Z", True, id="leap-day-utc"),
