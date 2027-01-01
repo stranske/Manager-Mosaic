@@ -262,9 +262,19 @@ def test_missing_fields_are_each_reported_once(payload: dict[str, Any]) -> None:
     ]
 
 
-@pytest.mark.parametrize("period_index", [0, 1], ids=["invalid-last-sort", "invalid-first-sort"])
-def test_bad_sort_skips_only_range_check(payload: dict[str, Any], period_index: int) -> None:
-    payload["periods"][period_index]["sort"] = None
+@pytest.mark.parametrize(
+    ("period_index", "bad_sort"),
+    [
+        pytest.param(0, None, id="invalid-last-sort"),
+        pytest.param(1, None, id="invalid-first-sort"),
+        pytest.param(0, -math.inf, id="infinite-last-sort"),
+        pytest.param(1, math.inf, id="infinite-first-sort"),
+    ],
+)
+def test_bad_sort_skips_only_range_check(
+    payload: dict[str, Any], period_index: int, bad_sort: float | None
+) -> None:
+    payload["periods"][period_index]["sort"] = bad_sort
     valid_period = payload["periods"][1 - period_index]
     payload["periods"].append(dict(valid_period, id="late", sort=3))
     entry = payload["entries"][0]

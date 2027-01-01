@@ -243,9 +243,19 @@ def test_none_period_sort_does_not_abort_validation() -> None:
     )
 
 
-@pytest.mark.parametrize("period_index", [0, 1], ids=["invalid-last-sort", "invalid-first-sort"])
-def test_bad_period_sort_skips_only_entry_range_check(period_index: int) -> None:
-    broken = _typed_sort(None, period_index=period_index)
+@pytest.mark.parametrize(
+    ("period_index", "bad_sort", "sort_message"),
+    [
+        pytest.param(0, None, "sort must be a finite number", id="invalid-last-sort"),
+        pytest.param(1, None, "sort must be a finite number", id="invalid-first-sort"),
+        pytest.param(0, -math.inf, "sort must be finite, got -inf", id="infinite-last-sort"),
+        pytest.param(1, math.inf, "sort must be finite, got inf", id="infinite-first-sort"),
+    ],
+)
+def test_bad_period_sort_skips_only_entry_range_check(
+    period_index: int, bad_sort: float | None, sort_message: str
+) -> None:
+    broken = _typed_sort(bad_sort, period_index=period_index)
     valid_period = broken.periods[1 - period_index]
     late_period = replace(valid_period, id="late", sort=3)
     original_entry = broken.entries[0]
@@ -267,7 +277,7 @@ def test_bad_period_sort_skips_only_entry_range_check(period_index: int) -> None
     violations = validate(broken)
 
     assert [(v.record_id, v.message) for v in violations] == [
-        (broken.periods[period_index].id, "sort must be a finite number"),
+        (broken.periods[period_index].id, sort_message),
         ("alpha-fund", "status 'INVALID' is not allowed for 'position' entries"),
         ("independent-fund", f"first period 'late' is after last period {valid_period.id!r}"),
     ]
