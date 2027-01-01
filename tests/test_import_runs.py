@@ -302,6 +302,79 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+def test_fee_term_metadata_matches_dictionary() -> None:
+    dictionary = json.loads(TERMS_JSON_PATH.read_text(encoding="utf-8"))
+    term = dictionary["terms"]["fees.management_fee_rate"]
+    fee_term = TERMS["fees.management_fee_rate"]
+    assert fee_term["unit"] == term["canonical_unit"]
+    assert fee_term["sign"] == term["sign"]
+    assert fee_term["entity_types"] == term["entity_types"]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "fact_overrides", "expected_fragment"),
+    [
+        ("zero_fee", {"value": 0.0}, None),
+        (
+            "negative_fee",
+            {"value": -0.0155, "as_reported_value": -1.55, "as_reported_unit": "percent_per_year"},
+            "sign non_negative",
+        ),
+        (
+            "manager_entity",
+            {"entity_ref": "manager:alpha"},
+            "entity_ref type 'manager'",
+        ),
+    ],
+    ids=["zero", "negative", "manager-alpha"],
+)
+def test_management_fee_entity_and_sign_restrictions(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    case_name: str,
+    fact_overrides: dict[str, Any],
+    expected_fragment: str | None,
+) -> None:
+    bad_var_id = _make_var_id(f"fee_restrictions:{case_name}")
+    run_dir, _, _ = _build_run_folder(
+        tmp_path,
+        name=case_name,
+        producer="stranske/Doc-Lineage",
+        source_filename="lpa.pdf",
+        source_bytes=f"%PDF-1.4 fee restriction case {case_name}\n".encode(),
+        fact_specs=[
+            {
+                "variable_id": bad_var_id,
+                "value": 0.0125,
+                "as_reported_value": 1.25,
+                "as_reported_unit": "percent_per_year",
+                "as_of": "2024-06-30",
+                **fact_overrides,
+            }
+        ],
+    )
+    out_dir = tmp_path / "out"
+
+    if expected_fragment is None:
+        counts = import_runs([run_dir], out_dir)
+        assert counts == {"groups": 1, "facts": 1, "discrepancies": 0}
+        assert main([str(run_dir), "--output", str(out_dir / "cli_out")]) == 0
+        return
+
+    with pytest.raises(FactFileError) as exc_info:
+        load_fact_file(run_dir)
+    error_text = str(exc_info.value)
+    assert bad_var_id in error_text
+    assert expected_fragment in error_text
+
+    rc = main([str(run_dir), "--output", str(out_dir)])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert bad_var_id in captured.err
+    assert expected_fragment in captured.err
+    assert not out_dir.exists()
+
+
 def test_pdf_fee_evidence_with_zero_based_page_zero_imports(tmp_path: Path) -> None:
     run_dir, _, facts = _build_run_folder(
         tmp_path,
@@ -518,6 +591,8 @@ def test_two_producers_give_one_group_and_one_discrepancy(tmp_path: Path) -> Non
         "fees.management_fee_rate": {
             "unit": "ratio_per_year",
             "label": "Management fee rate",
+            "sign": "non_negative",
+            "entity_types": ["fund"],
         }
     }
     run_a, run_b, _, _, _ = _build_two_producer_runs(tmp_path)

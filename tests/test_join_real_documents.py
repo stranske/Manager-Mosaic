@@ -54,6 +54,39 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+def test_zero_fee_bpea_variant_keeps_original_schedule_expectations(tmp_path: Path) -> None:
+    copied_run = tmp_path / "doc-lineage-zero-fee"
+    shutil.copytree(UPSTREAM_DIR / "doc-lineage-real-documents", copied_run)
+    facts_path = copied_run / "facts.json"
+    payload = json.loads(facts_path.read_text(encoding="utf-8"))
+    step0 = next(fact for fact in payload["facts"] if fact.get("step") == 0)
+    step0["value"] = 0.0
+    step0["as_reported_value"] = 0.0
+    facts_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "out_zero"
+    counts = import_runs(
+        [copied_run, UPSTREAM_DIR / "inv-man-intake-real-documents"],
+        out_dir,
+    )
+    assert counts == {"groups": 1, "facts": 3, "discrepancies": 1}
+
+    baseline_out = tmp_path / "out_baseline"
+    baseline_counts = import_runs(
+        [
+            UPSTREAM_DIR / "doc-lineage-real-documents",
+            UPSTREAM_DIR / "inv-man-intake-real-documents",
+        ],
+        baseline_out,
+    )
+    assert baseline_counts == {"groups": 1, "facts": 3, "discrepancies": 1}
+    records = _load_jsonl(baseline_out / "mosaic-records.jsonl")
+    discrepancy = next(rec for rec in records if rec["record_type"] == "discrepancy")
+    assert [
+        (stmt["producer"], stmt["as_of"], stmt["values"]) for stmt in discrepancy["statements"]
+    ] == REAL_DOCUMENT_EXPECTED_STATEMENTS
+
+
 def test_real_documents_give_one_group_and_one_discrepancy(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
     counts = import_runs(
