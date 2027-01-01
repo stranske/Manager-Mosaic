@@ -29,11 +29,12 @@ def _validator() -> Draft202012Validator:
 
 
 @pytest.fixture
-def cli_without_optional_date_time_checker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Make the optional import fail in a fresh interpreter, even when installed.
-    (tmp_path / "rfc3339_validator.py").write_text(
-        "raise ModuleNotFoundError(name='rfc3339_validator')\n", encoding="utf-8"
-    )
+def cli_without_optional_format_providers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Make the optional imports fail in a fresh interpreter, even when installed.
+    for module in ("rfc3339_validator", "rfc3986_validator"):
+        (tmp_path / f"{module}.py").write_text(
+            f"raise ModuleNotFoundError(name={module!r})\n", encoding="utf-8"
+        )
     monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
 
 
@@ -94,7 +95,7 @@ def _consumer_cli_report(input_path: Path, tmp_path: Path, *, conformant: bool) 
     return report
 
 
-@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+@pytest.mark.usefixtures("cli_without_optional_format_providers")
 @pytest.mark.parametrize(
     ("filename", "conformant"),
     [
@@ -114,7 +115,7 @@ def test_consumer_cli_validates_evidence_fixture(
     )
 
 
-@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+@pytest.mark.usefixtures("cli_without_optional_format_providers")
 def test_consumer_cli_accepts_manifest_without_optional_timestamp(tmp_path: Path) -> None:
     fixture = FIXTURES.parent / "upstream" / "doc-lineage" / "manifest.json"
     document = json.loads(fixture.read_text(encoding="utf-8"))
@@ -126,7 +127,7 @@ def test_consumer_cli_accepts_manifest_without_optional_timestamp(tmp_path: Path
     assert report["violations"] == []
 
 
-@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+@pytest.mark.usefixtures("cli_without_optional_format_providers")
 @pytest.mark.parametrize(
     ("filename", "timestamp_field"), [("run.json", "recorded_at"), ("manifest.json", "created_at")]
 )
@@ -162,7 +163,7 @@ def test_consumer_cli_validates_ingested_timestamp_without_optional_provider(
     )
 
 
-@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+@pytest.mark.usefixtures("cli_without_optional_format_providers")
 @pytest.mark.parametrize("invalid_field", [None, "recorded_at", "created_at"])
 def test_producer_cli_validates_run_and_manifest_without_optional_provider(
     invalid_field: str | None, tmp_path: Path
@@ -201,7 +202,7 @@ def test_producer_cli_validates_run_and_manifest_without_optional_provider(
     )
 
 
-@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+@pytest.mark.usefixtures("cli_without_optional_format_providers")
 @pytest.mark.parametrize(
     ("published_at", "conformant"),
     [
@@ -231,7 +232,8 @@ def test_identity_map_cli_validates_timestamp_without_optional_provider(
     )
 
 
-@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+@pytest.mark.usefixtures("cli_without_optional_format_providers")
+@pytest.mark.parametrize("standalone", [False, True], ids=["fact-set", "tracked-variable"])
 @pytest.mark.parametrize(
     "timestamp_path",
     [("extracted_at",), ("provenance", "source_system", "exported_at")],
@@ -245,17 +247,34 @@ def test_identity_map_cli_validates_timestamp_without_optional_provider(
         pytest.param("2024-02-30T12:00:00Z", False, id="invalid-calendar-date"),
     ],
 )
-def test_fact_set_cli_validates_referenced_timestamp_without_optional_provider(
-    timestamp_path: tuple[str, ...], timestamp: str, conformant: bool, tmp_path: Path
+def test_cli_validates_tracked_variable_timestamp_without_optional_providers(
+    standalone: bool,
+    timestamp_path: tuple[str, ...],
+    timestamp: str,
+    conformant: bool,
+    tmp_path: Path,
 ) -> None:
     fixture = FIXTURES.parent / "upstream" / "doc-lineage" / "facts.json"
-    document = json.loads(fixture.read_text(encoding="utf-8"))
-    timestamp_parent = document["facts"][0]
+    fact_set = json.loads(fixture.read_text(encoding="utf-8"))
+    fact = fact_set["facts"][0]
+    timestamp_parent = fact
     for key in timestamp_path[:-1]:
         timestamp_parent = timestamp_parent.setdefault(key, {})
     timestamp_parent[timestamp_path[-1]] = timestamp
+
+    if standalone:
+        input_path = tmp_path / "tracked-variable.json"
+        input_path.write_text(json.dumps(fact), encoding="utf-8")
+        report = _cli_report(
+            tmp_path, "--tracked-variables", str(input_path), conformant=conformant
+        )
+        assert [item["path"] for item in report["violations"]] == (
+            [] if conformant else ["/".join(timestamp_path)]
+        )
+        return
+
     input_path = tmp_path / "facts.json"
-    input_path.write_text(json.dumps(document), encoding="utf-8")
+    input_path.write_text(json.dumps(fact_set), encoding="utf-8")
 
     report = _cli_report(tmp_path, "--fact-set", str(input_path), conformant=conformant)
     assert report["violations"] == (
@@ -267,6 +286,26 @@ def test_fact_set_cli_validates_referenced_timestamp_without_optional_provider(
                 "message": "fact-set schema validation failed (format)",
             }
         ]
+    )
+
+
+@pytest.mark.parametrize("omit_as_reported_value", [False, True], ids=["explicit-null", "omitted"])
+def test_fact_set_cli_distinguishes_null_and_omitted_as_reported_value(
+    omit_as_reported_value: bool, tmp_path: Path
+) -> None:
+    fixture = FIXTURES.parent / "upstream" / "doc-lineage" / "facts.json"
+    fact_set = json.loads(fixture.read_text(encoding="utf-8"))
+    fact = fact_set["facts"][0]
+    if omit_as_reported_value:
+        del fact["as_reported_value"]
+    else:
+        fact["as_reported_value"] = None
+    input_path = tmp_path / "facts.json"
+    input_path.write_text(json.dumps(fact_set), encoding="utf-8")
+
+    report = _cli_report(tmp_path, "--fact-set", str(input_path), conformant=omit_as_reported_value)
+    assert [item["path"] for item in report["violations"]] == (
+        [] if omit_as_reported_value else [f"{input_path}:/facts/0/as_reported_value"]
     )
 
 
