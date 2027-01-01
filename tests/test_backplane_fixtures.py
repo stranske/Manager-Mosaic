@@ -114,6 +114,7 @@ def test_consumer_cli_validates_evidence_fixture(
     [
         pytest.param("2024-02-29T12:00:00.123+05:30", True, id="valid-timestamp"),
         pytest.param("2024-02-30T12:00:00Z", False, id="invalid-calendar-date"),
+        pytest.param("2024-02-29T12:00:00+00:60", False, id="invalid-offset-minute"),
     ],
 )
 def test_consumer_cli_validates_ingested_timestamp_without_optional_provider(
