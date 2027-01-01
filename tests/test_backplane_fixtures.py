@@ -80,12 +80,18 @@ def _cli_report(tmp_path: Path, *arguments: str, conformant: bool) -> dict[str, 
     return report
 
 
-def _consumer_cli_report(input_path: Path, tmp_path: Path, *, conformant: bool) -> dict[str, Any]:
+def _consumer_cli_report(
+    input_path: Path,
+    tmp_path: Path,
+    *,
+    conformant: bool,
+    registry_path: Path = ROOT / "config" / "backplane_participants.json",
+) -> dict[str, Any]:
     report = _cli_report(
         tmp_path,
         str(input_path),
         "--registry",
-        str(ROOT / "config" / "backplane_participants.json"),
+        str(registry_path),
         "--repo",
         "stranske/Manager-Mosaic",
         conformant=conformant,
@@ -287,6 +293,43 @@ def test_cli_validates_tracked_variable_timestamp_without_optional_providers(
             }
         ]
     )
+
+
+@pytest.mark.usefixtures("cli_without_optional_format_providers")
+@pytest.mark.parametrize("consumer", [False, True], ids=["standalone", "consumer"])
+@pytest.mark.parametrize("date_field", ["as_of", "period_end"])
+@pytest.mark.parametrize(
+    ("calendar_date", "conformant"),
+    [("2024-02-29", True), ("2023-02-29", False)],
+    ids=["leap-day", "impossible-date"],
+)
+def test_cli_checks_tracked_variable_calendar_date(
+    consumer: bool, date_field: str, calendar_date: str, conformant: bool, tmp_path: Path
+) -> None:
+    fixture = FIXTURES.parent / "upstream" / "doc-lineage" / "facts.json"
+    fact = json.loads(fixture.read_text(encoding="utf-8"))["facts"][0]
+    fact[date_field] = calendar_date
+    input_path = tmp_path / "tracked-variable.json"
+    input_path.write_text(json.dumps(fact), encoding="utf-8")
+
+    if consumer:
+        registry_path = tmp_path / "participants.json"
+        participant = {
+            "repo": "stranske/Manager-Mosaic",
+            "role": "consumer",
+            "status": "conformant",
+            "ingests": ["tracked-variable/v1"],
+        }
+        registry_path.write_text(json.dumps({"participants": [participant]}), encoding="utf-8")
+        report = _consumer_cli_report(
+            input_path, tmp_path, conformant=conformant, registry_path=registry_path
+        )
+    else:
+        report = _cli_report(
+            tmp_path, "--tracked-variables", str(input_path), conformant=conformant
+        )
+
+    assert [item["path"] for item in report["violations"]] == ([] if conformant else [date_field])
 
 
 @pytest.mark.parametrize("omit_as_reported_value", [False, True], ids=["explicit-null", "omitted"])
