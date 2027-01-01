@@ -163,6 +163,45 @@ def test_consumer_cli_validates_ingested_timestamp_without_optional_provider(
 
 
 @pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+@pytest.mark.parametrize("invalid_field", [None, "recorded_at", "created_at"])
+def test_producer_cli_validates_run_and_manifest_without_optional_provider(
+    invalid_field: str | None, tmp_path: Path
+) -> None:
+    fixture_dir = FIXTURES.parent / "upstream" / "doc-lineage"
+    run_path = tmp_path / "run.json"
+    manifest_path = tmp_path / "manifest.json"
+    for path, field in [(run_path, "recorded_at"), (manifest_path, "created_at")]:
+        document = json.loads((fixture_dir / path.name).read_text(encoding="utf-8"))
+        document[field] = (
+            "2024-02-30T12:00:00Z" if field == invalid_field else "2024-02-29T12:00:00Z"
+        )
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+    repo = "stranske/Doc-Lineage"
+    registry_path = tmp_path / "participants.json"
+    registry_path.write_text(
+        json.dumps({"participants": [{"repo": repo, "role": "producer", "status": "conformant"}]}),
+        encoding="utf-8",
+    )
+    report = _cli_report(
+        tmp_path,
+        str(run_path),
+        "--manifest",
+        str(manifest_path),
+        "--registry",
+        str(registry_path),
+        "--repo",
+        repo,
+        conformant=invalid_field is None,
+    )
+    assert report["role"] == "producer"
+    assert report["skipped"] is False
+    assert [item["path"] for item in report["violations"]] == (
+        [] if invalid_field is None else [invalid_field]
+    )
+
+
+@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
 @pytest.mark.parametrize(
     ("published_at", "conformant"),
     [
