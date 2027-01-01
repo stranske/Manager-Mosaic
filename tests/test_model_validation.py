@@ -79,13 +79,20 @@ def test_inverted_entry_period_range_is_reported() -> None:
 
 
 @pytest.mark.parametrize("high_sort_first", [False, True], ids=["q1-sorts-1-3", "q1-sorts-3-1"])
-def test_duplicated_entry_endpoints_report_duplicate_not_inversion(high_sort_first: bool) -> None:
+@pytest.mark.parametrize(
+    ("first", "last"),
+    [("2025Q1", "2025Q2"), ("2025Q2", "2025Q1")],
+    ids=["duplicate-first", "duplicate-last"],
+)
+def test_duplicated_entry_endpoints_report_duplicate_not_inversion(
+    high_sort_first: bool, first: str, last: str
+) -> None:
     payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
     q1, q2 = payload["periods"]
     duplicate = dict(q1, sort=3)
     first_q1, second_q1 = (duplicate, q1) if high_sort_first else (q1, duplicate)
     payload["periods"] = [first_q1, q2, second_q1]
-    payload["entries"][0].update(first="2025Q2", last="2025Q1")
+    payload["entries"][0].update(first=first, last=last)
 
     broken = Store.from_dict(payload)
     violations = validate(broken)

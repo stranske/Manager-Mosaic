@@ -149,29 +149,36 @@ def test_resolved_mention_range_is_checked_with_an_unrelated_invalid_period(
 
 
 @pytest.mark.parametrize(
-    ("duplicate_id", "sort", "high_sort_first"),
+    ("duplicate_id", "sort", "high_sort_first", "entry_bounds"),
     [
-        pytest.param("2025Q1", 0, None, id="mention-first"),
-        pytest.param("2025Q2", 1, None, id="mention-last"),
-        pytest.param("late", 4, None, id="mention-period"),
-        pytest.param("2025Q1", 3, False, id="entry-q1-sorts-1-3"),
-        pytest.param("2025Q1", 3, True, id="entry-q1-sorts-3-1"),
+        pytest.param("2025Q1", 0, False, None, id="mention-first"),
+        pytest.param("2025Q2", 1, False, None, id="mention-last"),
+        pytest.param("late", 4, False, None, id="mention-period"),
+        pytest.param("2025Q1", 3, False, ("2025Q1", "2025Q2"), id="entry-first-q1-sorts-1-3"),
+        pytest.param("2025Q1", 3, True, ("2025Q1", "2025Q2"), id="entry-first-q1-sorts-3-1"),
+        pytest.param("2025Q1", 3, False, ("2025Q2", "2025Q1"), id="entry-last-q1-sorts-1-3"),
+        pytest.param("2025Q1", 3, True, ("2025Q2", "2025Q1"), id="entry-last-q1-sorts-3-1"),
     ],
 )
 def test_ambiguous_period_keeps_duplicate_diagnostic(
-    payload: dict[str, Any], duplicate_id: str, sort: int, high_sort_first: bool | None
+    payload: dict[str, Any],
+    duplicate_id: str,
+    sort: int,
+    high_sort_first: bool,
+    entry_bounds: tuple[str, str] | None,
 ) -> None:
     q1, q2 = payload["periods"]
     duplicate = dict(q1, id=duplicate_id, sort=sort)
     entry = payload["entries"][0]
-    if high_sort_first is None:
+    if entry_bounds is None:
         payload["periods"].extend([dict(q1, id="late", sort=3), duplicate])
         entry["mentions"][0]["period"] = "late"
         duplicate_index = 3
     else:
         first_q1, second_q1 = (duplicate, q1) if high_sort_first else (q1, duplicate)
         payload["periods"] = [first_q1, q2, second_q1]
-        entry.update(first="2025Q2", last="2025Q1")
+        first, last = entry_bounds
+        entry.update(first=first, last=last)
         duplicate_index = 2
 
     raw_violations = validate_payload(payload)
@@ -180,7 +187,7 @@ def test_ambiguous_period_keeps_duplicate_diagnostic(
     assert [(v.record_id, v.message) for v in raw_violations] == [
         (f"$.periods[{duplicate_index}].id", message)
     ]
-    if high_sort_first is None:
+    if entry_bounds is None:
         typed_violations = validate(Store.from_dict(payload))
         assert [(v.record_id, v.message) for v in typed_violations] == [
             (duplicate_id, f"{message} in periods")
