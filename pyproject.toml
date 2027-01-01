@@ -35,7 +35,6 @@ dev = [
     "black==26.12.0",
     "types-jsonschema==4.26.0.20261224",
     "PyYAML",
-    "rfc3339-validator==0.1.4",
 ]
 
 [project.urls]

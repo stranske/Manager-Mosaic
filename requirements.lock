@@ -62,16 +62,12 @@ referencing==0.37.0
     #   jsonschema
     #   jsonschema-specifications
     #   types-jsonschema
-rfc3339-validator==0.1.4
-    # via manager-mosaic (pyproject.toml)
 rpds-py==2026.12.2
     # via
     #   jsonschema
     #   referencing
 ruff==0.17.8
     # via manager-mosaic (pyproject.toml)
-six==1.17.0
-    # via rfc3339-validator
 types-jsonschema==4.26.0.20261224
     # via manager-mosaic (pyproject.toml)
 typing-extensions==4.16.0
