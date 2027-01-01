@@ -8,8 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from jsonschema import Draft202012Validator, FormatChecker
-from scripts.validate_run_contract import main as validate_run_contract
+from jsonschema import Draft202012Validator
 
 from manager_mosaic import validate_evidence_object
 
@@ -27,11 +26,6 @@ def _validator() -> Draft202012Validator:
     schema = json.loads((SCHEMAS / "evidence-object-v1.schema.json").read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)
-
-
-@pytest.fixture
-def without_optional_date_time_checker(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delitem(FormatChecker.checkers, "date-time", raising=False)
 
 
 @pytest.fixture
@@ -59,23 +53,13 @@ def test_missing_excerpt_fixture_is_rejected() -> None:
     assert "excerpt" in errors[0].message
 
 
-@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
-@pytest.mark.parametrize(
-    ("filename", "conformant"),
-    [
-        ("valid_evidence_object.json", True),
-        ("invalid_evidence_object_missing_excerpt.json", False),
-    ],
-)
-def test_consumer_cli_validates_evidence_fixture(
-    filename: str, conformant: bool, tmp_path: Path
-) -> None:
+def _consumer_cli_report(input_path: Path, tmp_path: Path, *, conformant: bool) -> dict[str, Any]:
     report_path = tmp_path / "report.json"
     result = subprocess.run(
         [
             sys.executable,
             str(ROOT / "scripts" / "validate_run_contract.py"),
-            str(FIXTURES / filename),
+            str(input_path),
             "--schema-dir",
             str(SCHEMAS),
             "--registry",
@@ -90,17 +74,38 @@ def test_consumer_cli_validates_evidence_fixture(
         text=True,
         check=False,
     )
-    assert result.returncode == (0 if conformant else 1), result.stdout + result.stderr
-    report = json.loads(report_path.read_text(encoding="utf-8"))
+    diagnostics = result.stdout + result.stderr
+    assert result.returncode == (0 if conformant else 1), diagnostics
+    # An unhandled exception also exits with status 1. Require the CLI report.
+    assert report_path.is_file(), diagnostics
+    report: dict[str, Any] = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["role"] == "consumer"
     assert report["skipped"] is False
     assert report["conformant"] is conformant
+    return report
+
+
+@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+@pytest.mark.parametrize(
+    ("filename", "conformant"),
+    [
+        ("valid_evidence_object.json", True),
+        ("invalid_evidence_object_missing_excerpt.json", False),
+    ],
+)
+def test_consumer_cli_validates_evidence_fixture(
+    filename: str, conformant: bool, tmp_path: Path
+) -> None:
+    report = _consumer_cli_report(FIXTURES / filename, tmp_path, conformant=conformant)
     assert (validate_evidence_object(_fixture(filename)) == []) is conformant
-    if not conformant:
-        assert any("excerpt" in item["message"] for item in report["violations"])
+    assert report["violations"] == (
+        []
+        if conformant
+        else [{"path": "", "message": "ingested-as-evidence-object/v1: (required:excerpt)"}]
+    )
 
 
-@pytest.mark.usefixtures("without_optional_date_time_checker")
+@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
 @pytest.mark.parametrize(
     ("filename", "timestamp_field"), [("run.json", "recorded_at"), ("manifest.json", "created_at")]
 )
@@ -119,27 +124,8 @@ def test_consumer_cli_validates_ingested_timestamp_without_optional_provider(
     document[timestamp_field] = timestamp
     input_path = tmp_path / filename
     input_path.write_text(json.dumps(document), encoding="utf-8")
-    report_path = tmp_path / "report.json"
 
-    exit_code = validate_run_contract(
-        [
-            str(input_path),
-            "--schema-dir",
-            str(SCHEMAS),
-            "--registry",
-            str(ROOT / "config" / "backplane_participants.json"),
-            "--repo",
-            "stranske/Manager-Mosaic",
-            "--report-json",
-            str(report_path),
-        ]
-    )
-
-    assert exit_code == (0 if conformant else 1)
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    assert report["role"] == "consumer"
-    assert report["skipped"] is False
-    assert report["conformant"] is conformant
+    report = _consumer_cli_report(input_path, tmp_path, conformant=conformant)
     assert report["violations"] == (
         []
         if conformant
