@@ -180,18 +180,27 @@ def test_identity_map_cli_validates_timestamp_without_optional_provider(
 
 @pytest.mark.usefixtures("cli_without_optional_date_time_checker")
 @pytest.mark.parametrize(
-    ("extracted_at", "conformant"),
+    "timestamp_path",
+    [("extracted_at",), ("provenance", "source_system", "exported_at")],
+    ids=["extracted-at", "source-exported-at"],
+)
+@pytest.mark.parametrize(
+    ("timestamp", "conformant"),
     [
         pytest.param("2024-02-29T12:00:00Z", True, id="valid-timestamp"),
+        pytest.param("2024-02-29t12:00:00z", True, id="lowercase-timestamp"),
         pytest.param("2024-02-30T12:00:00Z", False, id="invalid-calendar-date"),
     ],
 )
 def test_fact_set_cli_validates_referenced_timestamp_without_optional_provider(
-    extracted_at: str, conformant: bool, tmp_path: Path
+    timestamp_path: tuple[str, ...], timestamp: str, conformant: bool, tmp_path: Path
 ) -> None:
     fixture = FIXTURES.parent / "upstream" / "doc-lineage" / "facts.json"
     document = json.loads(fixture.read_text(encoding="utf-8"))
-    document["facts"][0]["extracted_at"] = extracted_at
+    timestamp_parent = document["facts"][0]
+    for key in timestamp_path[:-1]:
+        timestamp_parent = timestamp_parent.setdefault(key, {})
+    timestamp_parent[timestamp_path[-1]] = timestamp
     input_path = tmp_path / "facts.json"
     input_path.write_text(json.dumps(document), encoding="utf-8")
 
@@ -201,7 +210,7 @@ def test_fact_set_cli_validates_referenced_timestamp_without_optional_provider(
         if conformant
         else [
             {
-                "path": f"{input_path}:/facts/0/extracted_at",
+                "path": f"{input_path}:/facts/0/{'/'.join(timestamp_path)}",
                 "message": "fact-set schema validation failed (format)",
             }
         ]
