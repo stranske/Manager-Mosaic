@@ -131,15 +131,17 @@ def test_consumer_cli_accepts_manifest_without_optional_timestamp(tmp_path: Path
     ("filename", "timestamp_field"), [("run.json", "recorded_at"), ("manifest.json", "created_at")]
 )
 @pytest.mark.parametrize(
-    ("timestamp", "conformant"),
+    ("timestamp", "violation"),
     [
-        pytest.param("2024-02-29T12:00:00.123+05:30", True, id="valid-timestamp"),
-        pytest.param("2024-02-30T12:00:00Z", False, id="invalid-calendar-date"),
-        pytest.param("2024-02-29T12:00:00+00:60", False, id="invalid-offset-minute"),
+        pytest.param("2024-02-29T12:00:00.123+05:30", None, id="valid-timestamp"),
+        pytest.param("2024-02-29t23:59:59.123456789-00:00", None, id="unknown-local-offset"),
+        pytest.param("2024-02-30T12:00:00Z", "format", id="invalid-calendar-date"),
+        pytest.param("2024-02-29T12:00:00+00:60", "format", id="invalid-offset-minute"),
+        pytest.param(1709217600, "type", id="numeric-timestamp"),
     ],
 )
 def test_consumer_cli_validates_ingested_timestamp_without_optional_provider(
-    filename: str, timestamp_field: str, timestamp: str, conformant: bool, tmp_path: Path
+    filename: str, timestamp_field: str, timestamp: str | int, violation: str | None, tmp_path: Path
 ) -> None:
     fixture = FIXTURES.parent / "upstream" / "doc-lineage" / filename
     document = json.loads(fixture.read_text(encoding="utf-8"))
@@ -147,14 +149,14 @@ def test_consumer_cli_validates_ingested_timestamp_without_optional_provider(
     input_path = tmp_path / filename
     input_path.write_text(json.dumps(document), encoding="utf-8")
 
-    report = _consumer_cli_report(input_path, tmp_path, conformant=conformant)
+    report = _consumer_cli_report(input_path, tmp_path, conformant=violation is None)
     assert report["violations"] == (
         []
-        if conformant
+        if violation is None
         else [
             {
                 "path": f"/{timestamp_field}",
-                "message": f"ingested-as-{document['schema_version']}: (format)",
+                "message": f"ingested-as-{document['schema_version']}: ({violation})",
             }
         ]
     )
