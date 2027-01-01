@@ -53,19 +53,15 @@ def test_missing_excerpt_fixture_is_rejected() -> None:
     assert "excerpt" in errors[0].message
 
 
-def _consumer_cli_report(input_path: Path, tmp_path: Path, *, conformant: bool) -> dict[str, Any]:
+def _cli_report(tmp_path: Path, *arguments: str, conformant: bool) -> dict[str, Any]:
     report_path = tmp_path / "report.json"
     result = subprocess.run(
         [
             sys.executable,
             str(ROOT / "scripts" / "validate_run_contract.py"),
-            str(input_path),
+            *arguments,
             "--schema-dir",
             str(SCHEMAS),
-            "--registry",
-            str(ROOT / "config" / "backplane_participants.json"),
-            "--repo",
-            "stranske/Manager-Mosaic",
             "--report-json",
             str(report_path),
         ],
@@ -79,9 +75,22 @@ def _consumer_cli_report(input_path: Path, tmp_path: Path, *, conformant: bool) 
     # An unhandled exception also exits with status 1. Require the CLI report.
     assert report_path.is_file(), diagnostics
     report: dict[str, Any] = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["conformant"] is conformant
+    return report
+
+
+def _consumer_cli_report(input_path: Path, tmp_path: Path, *, conformant: bool) -> dict[str, Any]:
+    report = _cli_report(
+        tmp_path,
+        str(input_path),
+        "--registry",
+        str(ROOT / "config" / "backplane_participants.json"),
+        "--repo",
+        "stranske/Manager-Mosaic",
+        conformant=conformant,
+    )
     assert report["role"] == "consumer"
     assert report["skipped"] is False
-    assert report["conformant"] is conformant
     return report
 
 
@@ -163,28 +172,39 @@ def test_identity_map_cli_validates_timestamp_without_optional_provider(
     }
     input_path = tmp_path / "identity-map.json"
     input_path.write_text(json.dumps(identity_map), encoding="utf-8")
-    report_path = tmp_path / "report.json"
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts" / "validate_run_contract.py"),
-            "--identity-map",
-            str(input_path),
-            "--schema-dir",
-            str(SCHEMAS),
-            "--report-json",
-            str(report_path),
-        ],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == (0 if conformant else 1), result.stdout + result.stderr
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    assert report["conformant"] is conformant
+    report = _cli_report(tmp_path, "--identity-map", str(input_path), conformant=conformant)
     assert [item["path"] for item in report["violations"]] == (
         [] if conformant else [f"{input_path}:/published_at"]
+    )
+
+
+@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+@pytest.mark.parametrize(
+    ("extracted_at", "conformant"),
+    [
+        pytest.param("2024-02-29T12:00:00Z", True, id="valid-timestamp"),
+        pytest.param("2024-02-30T12:00:00Z", False, id="invalid-calendar-date"),
+    ],
+)
+def test_fact_set_cli_validates_referenced_timestamp_without_optional_provider(
+    extracted_at: str, conformant: bool, tmp_path: Path
+) -> None:
+    fixture = FIXTURES.parent / "upstream" / "doc-lineage" / "facts.json"
+    document = json.loads(fixture.read_text(encoding="utf-8"))
+    document["facts"][0]["extracted_at"] = extracted_at
+    input_path = tmp_path / "facts.json"
+    input_path.write_text(json.dumps(document), encoding="utf-8")
+
+    report = _cli_report(tmp_path, "--fact-set", str(input_path), conformant=conformant)
+    assert report["violations"] == (
+        []
+        if conformant
+        else [
+            {
+                "path": f"{input_path}:/facts/0/extracted_at",
+                "message": "fact-set schema validation failed (format)",
+            }
+        ]
     )
 
 
