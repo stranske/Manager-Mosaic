@@ -243,8 +243,9 @@ def test_none_period_sort_does_not_abort_validation() -> None:
     )
 
 
-def test_bad_period_sort_skips_only_entry_range_check() -> None:
-    broken = _typed_sort(None)
+@pytest.mark.parametrize("period_index", [0, 1], ids=["invalid-last-sort", "invalid-first-sort"])
+def test_bad_period_sort_skips_only_entry_range_check(period_index: int) -> None:
+    broken = _typed_sort(None, period_index=period_index)
     broken = replace(
         broken,
         entries=(replace(broken.entries[0], first="2025Q2", last="2025Q1", status="INVALID"),),
@@ -253,7 +254,7 @@ def test_bad_period_sort_skips_only_entry_range_check() -> None:
     violations = validate(broken)
 
     assert [(v.record_id, v.message) for v in violations] == [
-        ("2025Q1", "sort must be a finite number"),
+        (broken.periods[period_index].id, "sort must be a finite number"),
         ("alpha-fund", "status 'INVALID' is not allowed for 'position' entries"),
     ]
 
@@ -963,9 +964,11 @@ def _typed_mention(**changes: Any) -> Store:
     return replace(store, entries=(replace(store.entries[0], mentions=(item,)),))
 
 
-def _typed_sort(value: Any) -> Store:
+def _typed_sort(value: Any, *, period_index: int = 0) -> Store:
     store = _load("minimal_store.json")
-    return replace(store, periods=(replace(store.periods[0], sort=value), *store.periods[1:]))
+    periods = list(store.periods)
+    periods[period_index] = replace(periods[period_index], sort=value)
+    return replace(store, periods=tuple(periods))
 
 
 def test_payload_collects_structural_and_independent_semantic_defects() -> None:

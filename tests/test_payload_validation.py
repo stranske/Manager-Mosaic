@@ -262,15 +262,16 @@ def test_missing_fields_are_each_reported_once(payload: dict[str, Any]) -> None:
     ]
 
 
-def test_bad_sort_skips_only_range_check(payload: dict[str, Any]) -> None:
-    payload["periods"][0]["sort"] = None
+@pytest.mark.parametrize("period_index", [0, 1], ids=["invalid-last-sort", "invalid-first-sort"])
+def test_bad_sort_skips_only_range_check(payload: dict[str, Any], period_index: int) -> None:
+    payload["periods"][period_index]["sort"] = None
     payload["entries"][0]["first"] = "2025Q2"
     payload["entries"][0]["last"] = "2025Q1"
     payload["entries"][0]["status"] = "INVALID"
 
     violations = validate_payload(payload)
 
-    assert any(v.record_id == "$.periods[0].sort" for v in violations)
+    assert any(v.record_id == f"$.periods[{period_index}].sort" for v in violations)
     assert any(v.record_id == "$.entries[0].status" for v in violations)
     assert all("after last period" not in v.message for v in violations)
     with pytest.raises(ValueError) as error:
