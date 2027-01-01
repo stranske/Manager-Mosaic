@@ -106,10 +106,11 @@ def test_mention_period_range_parity(
 
 
 @pytest.mark.parametrize(
-    ("case", "expected"),
+    ("mention_outside_range", "omit_id", "expected"),
     [
-        (
-            "mention_outside_range",
+        pytest.param(
+            True,
+            False,
             [
                 ("$.periods[3].id", "None is not of type 'string'"),
                 (
@@ -117,27 +118,44 @@ def test_mention_period_range_parity(
                     "mention period 'late' is outside entry range '2025Q1' to '2025Q2'",
                 ),
             ],
+            id="mention-outside-range-with-null-id",
         ),
-        (
-            "entry_range_inversion",
+        pytest.param(
+            False,
+            False,
             [
                 ("$.periods[2].id", "None is not of type 'string'"),
                 ("$.entries[0]", "first period '2025Q2' is after last period '2025Q1'"),
             ],
+            id="entry-inversion-with-null-id",
+        ),
+        pytest.param(
+            False,
+            True,
+            [
+                ("$.periods[2].id", "required field is missing"),
+                ("$.entries[0]", "first period '2025Q2' is after last period '2025Q1'"),
+            ],
+            id="entry-inversion-with-missing-id",
         ),
     ],
 )
 def test_resolved_mention_range_is_checked_with_an_unrelated_invalid_period(
-    payload: dict[str, Any], case: str, expected: list[tuple[str, str]]
+    payload: dict[str, Any],
+    mention_outside_range: bool,
+    omit_id: bool,
+    expected: list[tuple[str, str]],
 ) -> None:
     template = payload["periods"][0]
-    if case == "mention_outside_range":
-        payload["periods"].extend([dict(template, id="late", sort=3), dict(template, id=None)])
+    if mention_outside_range:
+        payload["periods"].append(dict(template, id="late", sort=3))
         payload["entries"][0]["mentions"][0]["period"] = "late"
     else:
-        payload["periods"].append(dict(template, id=None))
-        payload["entries"][0]["first"] = "2025Q2"
-        payload["entries"][0]["last"] = "2025Q1"
+        payload["entries"][0].update(first="2025Q2", last="2025Q1")
+    invalid_period = dict(template, id=None)
+    if omit_id:
+        del invalid_period["id"]
+    payload["periods"].append(invalid_period)
 
     violations = validate_payload(payload)
 
