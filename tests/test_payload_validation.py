@@ -265,19 +265,25 @@ def test_missing_fields_are_each_reported_once(payload: dict[str, Any]) -> None:
 @pytest.mark.parametrize("period_index", [0, 1], ids=["invalid-last-sort", "invalid-first-sort"])
 def test_bad_sort_skips_only_range_check(payload: dict[str, Any], period_index: int) -> None:
     payload["periods"][period_index]["sort"] = None
-    payload["entries"][0]["first"] = "2025Q2"
-    payload["entries"][0]["last"] = "2025Q1"
-    payload["entries"][0]["status"] = "INVALID"
+    valid_period = payload["periods"][1 - period_index]
+    payload["periods"].append(dict(valid_period, id="late", sort=3))
+    entry = payload["entries"][0]
+    payload["entries"].append(
+        dict(entry, id="independent-fund", first="late", last=valid_period["id"], mentions=[])
+    )
+    entry.update(first="2025Q2", last="2025Q1", status="INVALID")
 
     violations = validate_payload(payload)
 
     assert any(v.record_id == f"$.periods[{period_index}].sort" for v in violations)
     assert any(v.record_id == "$.entries[0].status" for v in violations)
-    assert all("after last period" not in v.message for v in violations)
+    assert [(v.record_id, v.message) for v in violations if "after last period" in v.message] == [
+        ("$.entries[1]", f"first period 'late' is after last period {valid_period['id']!r}")
+    ]
     with pytest.raises(ValueError) as error:
         Store.from_dict(payload)
     assert all(f"{v.record_id}: {v.message}" in str(error.value) for v in violations)
-    assert "after last period" not in str(error.value)
+    assert str(error.value).count("after last period") == 1
 
 
 @pytest.mark.parametrize("bad", [None, [], "text", 3])
