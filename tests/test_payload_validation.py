@@ -145,52 +145,46 @@ def test_resolved_mention_range_is_checked_with_an_unrelated_invalid_period(
     with pytest.raises(ValueError) as error:
         Store.from_dict(payload)
     for record_id, message in expected:
-        assert record_id in str(error.value)
-        assert message in str(error.value)
+        assert f"{record_id}: {message}" in str(error.value)
 
 
-@pytest.mark.parametrize(("duplicate_id", "sort"), [("2025Q1", 0), ("2025Q2", 1), ("late", 4)])
-@pytest.mark.parametrize("check", ["mention", "entry_endpoints"])
-@pytest.mark.parametrize("duplicate_last", [True, False])
+@pytest.mark.parametrize(
+    ("duplicate_id", "sort", "high_sort_first"),
+    [
+        pytest.param("2025Q1", 0, None, id="mention-first"),
+        pytest.param("2025Q2", 1, None, id="mention-last"),
+        pytest.param("late", 4, None, id="mention-period"),
+        pytest.param("2025Q1", 3, False, id="entry-q1-sorts-1-3"),
+        pytest.param("2025Q1", 3, True, id="entry-q1-sorts-3-1"),
+    ],
+)
 def test_ambiguous_period_keeps_duplicate_diagnostic(
-    payload: dict[str, Any],
-    duplicate_id: str,
-    sort: int,
-    check: str,
-    duplicate_last: bool,
+    payload: dict[str, Any], duplicate_id: str, sort: int, high_sort_first: bool | None
 ) -> None:
-    if check == "entry_endpoints" and duplicate_id != "2025Q1":
-        pytest.skip("entry endpoint inversion case uses duplicated first/last period id")
-    if check == "mention" and not duplicate_last:
-        pytest.skip("mention case uses a fixed period extension order")
-    template = payload["periods"][0]
-    duplicate = dict(template, id=duplicate_id, sort=sort)
-    late = dict(template, id="late", sort=3)
-
-    if check == "mention" or duplicate_last:
-        payload["periods"].extend([late, duplicate])
+    q1, q2 = payload["periods"]
+    duplicate = dict(q1, id=duplicate_id, sort=sort)
+    entry = payload["entries"][0]
+    if high_sort_first is None:
+        payload["periods"].extend([dict(q1, id="late", sort=3), duplicate])
+        entry["mentions"][0]["period"] = "late"
         duplicate_index = 3
     else:
-        payload["periods"].extend([duplicate, late])
+        first_q1, second_q1 = (duplicate, q1) if high_sort_first else (q1, duplicate)
+        payload["periods"] = [first_q1, q2, second_q1]
+        entry.update(first="2025Q2", last="2025Q1")
         duplicate_index = 2
-    if check == "mention":
-        payload["entries"][0]["mentions"][0]["period"] = "late"
-    else:
-        payload["entries"][0]["first"] = "2025Q2"
-        payload["entries"][0]["last"] = "2025Q1"
 
     raw_violations = validate_payload(payload)
-    typed_violations = validate(Store.from_dict(payload))
 
     message = f"identifier {duplicate_id!r} defined twice"
     assert [(v.record_id, v.message) for v in raw_violations] == [
         (f"$.periods[{duplicate_index}].id", message)
     ]
-    assert [(v.record_id, v.message) for v in typed_violations] == [
-        (duplicate_id, f"{message} in periods")
-    ]
-    assert all("after last period" not in v.message for v in raw_violations)
-    assert all("after last period" not in v.message for v in typed_violations)
+    if high_sort_first is None:
+        typed_violations = validate(Store.from_dict(payload))
+        assert [(v.record_id, v.message) for v in typed_violations] == [
+            (duplicate_id, f"{message} in periods")
+        ]
 
 
 @pytest.mark.parametrize("collection", ["periods", "themes", "documents", "entries"])
@@ -274,6 +268,7 @@ def test_bad_sort_skips_only_range_check(payload: dict[str, Any]) -> None:
     assert all("after last period" not in v.message for v in violations)
     with pytest.raises(ValueError) as error:
         Store.from_dict(payload)
+    assert all(f"{v.record_id}: {v.message}" in str(error.value) for v in violations)
     assert "after last period" not in str(error.value)
 
 

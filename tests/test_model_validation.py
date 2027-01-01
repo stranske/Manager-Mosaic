@@ -78,56 +78,20 @@ def test_inverted_entry_period_range_is_reported() -> None:
     assert derive_gaps(broken) == ()
 
 
-def test_entry_range_inversion_with_unrelated_invalid_period_id() -> None:
+@pytest.mark.parametrize("high_sort_first", [False, True], ids=["q1-sorts-1-3", "q1-sorts-3-1"])
+def test_duplicated_entry_endpoints_report_duplicate_not_inversion(high_sort_first: bool) -> None:
     payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
-    template = payload["periods"][0]
-    payload["periods"].append(dict(template, id=None))
-    payload["entries"][0]["first"] = "2025Q2"
-    payload["entries"][0]["last"] = "2025Q1"
-    expected = [
-        ("$.periods[2].id", "None is not of type 'string'"),
-        ("$.entries[0]", "first period '2025Q2' is after last period '2025Q1'"),
-    ]
-
-    violations = validate_payload(payload)
-    assert [(v.record_id, v.message) for v in violations] == expected
-    with pytest.raises(ValueError) as error:
-        Store.from_dict(payload)
-    for record_id, message in expected:
-        assert record_id in str(error.value)
-        assert message in str(error.value)
-
-
-@pytest.mark.parametrize("duplicate_last", [True, False])
-def test_duplicated_entry_endpoints_report_duplicate_not_inversion(duplicate_last: bool) -> None:
-    payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
-    template = payload["periods"][0]
-    duplicate = dict(template, id="2025Q1", sort=3)
-    if duplicate_last:
-        payload["periods"].extend(
-            [dict(template, id="late", sort=3), duplicate],
-        )
-        duplicate_index = 3
-    else:
-        payload["periods"].extend(
-            [duplicate, dict(template, id="late", sort=3)],
-        )
-        duplicate_index = 2
-    payload["entries"][0]["first"] = "2025Q2"
-    payload["entries"][0]["last"] = "2025Q1"
-    raw_duplicate = "identifier '2025Q1' defined twice"
-    raw_violations = validate_payload(payload)
-    assert [(v.record_id, v.message) for v in raw_violations] == [
-        (f"$.periods[{duplicate_index}].id", raw_duplicate)
-    ]
-    assert all("after last period" not in v.message for v in raw_violations)
+    q1, q2 = payload["periods"]
+    duplicate = dict(q1, sort=3)
+    first_q1, second_q1 = (duplicate, q1) if high_sort_first else (q1, duplicate)
+    payload["periods"] = [first_q1, q2, second_q1]
+    payload["entries"][0].update(first="2025Q2", last="2025Q1")
 
     broken = Store.from_dict(payload)
     violations = validate(broken)
 
     message = "identifier '2025Q1' defined twice in periods"
     assert [(v.record_id, v.message) for v in violations] == [("2025Q1", message)]
-    assert all("after last period" not in v.message for v in violations)
 
 
 @pytest.mark.parametrize(
@@ -273,30 +237,18 @@ def test_none_period_sort_does_not_abort_validation() -> None:
 
 
 def test_bad_period_sort_skips_only_entry_range_check() -> None:
-    payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
-    payload["periods"][0]["sort"] = None
-    payload["entries"][0]["first"] = "2025Q2"
-    payload["entries"][0]["last"] = "2025Q1"
-    payload["entries"][0]["status"] = "INVALID"
-
-    raw_violations = validate_payload(payload)
-    assert any(v.record_id == "$.periods[0].sort" for v in raw_violations)
-    assert any(v.record_id == "$.entries[0].status" for v in raw_violations)
-    assert all("after last period" not in v.message for v in raw_violations)
-    with pytest.raises(ValueError) as error:
-        Store.from_dict(payload)
-    assert "after last period" not in str(error.value)
-
     broken = _typed_sort(None)
     broken = replace(
         broken,
-        entries=(replace(broken.entries[0], first="2025Q2", last="2025Q1"),),
+        entries=(replace(broken.entries[0], first="2025Q2", last="2025Q1", status="INVALID"),),
     )
 
     violations = validate(broken)
 
-    assert any(v.record_id == "2025Q1" and "sort must be" in v.message for v in violations)
-    assert all("after last period" not in v.message for v in violations)
+    assert [(v.record_id, v.message) for v in violations] == [
+        ("2025Q1", "sort must be a finite number"),
+        ("alpha-fund", "status 'INVALID' is not allowed for 'position' entries"),
+    ]
 
 
 def test_nonnumeric_period_sorts_are_violations_without_aborting() -> None:
