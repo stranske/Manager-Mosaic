@@ -194,6 +194,28 @@ def test_ambiguous_period_keeps_duplicate_diagnostic(
         ]
 
 
+def test_entry_inversion_is_reported_with_an_unrelated_duplicate_period(
+    payload: dict[str, Any],
+) -> None:
+    q1, q2 = payload["periods"]
+    payload["periods"].extend([dict(q1, id="late", sort=3), dict(q1, id="late", sort=4)])
+    payload["entries"][0].update(first=q2["id"], last=q1["id"])
+
+    raw_violations = validate_payload(payload)
+    typed_violations = validate(Store.from_dict(payload))
+
+    inversion = "first period '2025Q2' is after last period '2025Q1'"
+    duplicate = "identifier 'late' defined twice"
+    assert [(v.record_id, v.message) for v in raw_violations] == [
+        ("$.periods[3].id", duplicate),
+        ("$.entries[0]", inversion),
+    ]
+    assert [(v.record_id, v.message) for v in typed_violations] == [
+        ("late", f"{duplicate} in periods"),
+        ("alpha-fund", inversion),
+    ]
+
+
 @pytest.mark.parametrize("collection", ["periods", "themes", "documents", "entries"])
 def test_duplicate_identifiers_have_source_paths(payload: dict[str, Any], collection: str) -> None:
     payload["themes"] = [{"id": "theme", "name": "Theme", "desc": "", "periods": []}]
