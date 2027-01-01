@@ -74,6 +74,7 @@ def test_consumer_cli_validates_evidence_fixture(
         check=False,
     )
     assert result.returncode == (0 if conformant else 1), result.stdout + result.stderr
+    assert report_path.is_file(), result.stdout + result.stderr
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["role"] == "consumer"
     assert report["skipped"] is False
@@ -81,6 +82,50 @@ def test_consumer_cli_validates_evidence_fixture(
     assert (validate_evidence_object(_fixture(filename)) == []) is conformant
     if not conformant:
         assert any("excerpt" in item["message"] for item in report["violations"])
+
+
+@pytest.mark.parametrize(
+    ("published_at", "conformant"),
+    [("2024-02-29T12:00:00Z", True), ("2024-02-30T12:00:00Z", False)],
+)
+def test_identity_map_cli_validates_published_timestamp(
+    published_at: str, conformant: bool, tmp_path: Path
+) -> None:
+    identity_map = {
+        "schema_version": "identity-map/v1",
+        "entity_type": "fund",
+        "publisher": "stranske/Manager-Mosaic",
+        "published_at": published_at,
+        "entries": [
+            {"canonical_id": "fund:demo", "aliases": ["Demo"], "native_keys": {}, "confidence": 1}
+        ],
+    }
+    input_path = tmp_path / "identity-map.json"
+    input_path.write_text(json.dumps(identity_map), encoding="utf-8")
+    report_path = tmp_path / "report.json"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "validate_run_contract.py"),
+            "--identity-map",
+            str(input_path),
+            "--schema-dir",
+            str(SCHEMAS),
+            "--report-json",
+            str(report_path),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        check=False,
+    )
+    assert result.returncode == (0 if conformant else 1), result.stdout + result.stderr
+    assert report_path.is_file(), result.stdout + result.stderr
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["conformant"] is conformant
+    assert [item["path"] for item in report["violations"]] == (
+        [] if conformant else [f"{input_path}:/published_at"]
+    )
 
 
 @pytest.mark.parametrize(
