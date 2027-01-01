@@ -1,7 +1,6 @@
 """Synthetic ingest fixtures validated against checked-in schemas, offline."""
 
 import json
-import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +8,7 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
+from scripts.validate_run_contract import main as validate_run_contract
 
 from manager_mosaic import validate_evidence_object
 
@@ -28,6 +28,11 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(schema)
 
 
+@pytest.fixture
+def without_optional_date_time_checker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delitem(FormatChecker.checkers, "date-time", raising=False)
+
+
 def test_valid_evidence_object_fixture_loads() -> None:
     document = _fixture("valid_evidence_object.json")
     assert document["schema_version"] == "evidence-object/v1"
@@ -44,6 +49,7 @@ def test_missing_excerpt_fixture_is_rejected() -> None:
     assert "excerpt" in errors[0].message
 
 
+@pytest.mark.usefixtures("without_optional_date_time_checker")
 @pytest.mark.parametrize(
     ("filename", "conformant"),
     [
@@ -55,10 +61,8 @@ def test_consumer_cli_validates_evidence_fixture(
     filename: str, conformant: bool, tmp_path: Path
 ) -> None:
     report_path = tmp_path / "report.json"
-    result = subprocess.run(
+    exit_code = validate_run_contract(
         [
-            sys.executable,
-            str(ROOT / "scripts" / "validate_run_contract.py"),
             str(FIXTURES / filename),
             "--schema-dir",
             str(SCHEMAS),
@@ -68,14 +72,9 @@ def test_consumer_cli_validates_evidence_fixture(
             "stranske/Manager-Mosaic",
             "--report-json",
             str(report_path),
-        ],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
+        ]
     )
-    assert result.returncode == (0 if conformant else 1), result.stdout + result.stderr
-    assert report_path.is_file(), result.stdout + result.stderr
+    assert exit_code == (0 if conformant else 1)
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["role"] == "consumer"
     assert report["skipped"] is False
@@ -85,6 +84,7 @@ def test_consumer_cli_validates_evidence_fixture(
         assert any("excerpt" in item["message"] for item in report["violations"])
 
 
+@pytest.mark.usefixtures("without_optional_date_time_checker")
 @pytest.mark.parametrize(
     ("published_at", "conformant"),
     [
@@ -95,10 +95,8 @@ def test_consumer_cli_validates_evidence_fixture(
     ],
 )
 def test_identity_map_cli_validates_timestamp_without_optional_provider(
-    published_at: str, conformant: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    published_at: str, conformant: bool, tmp_path: Path
 ) -> None:
-    monkeypatch.delitem(FormatChecker.checkers, "date-time", raising=False)
-    cli = runpy.run_path(str(ROOT / "scripts" / "validate_run_contract.py"))
     identity_map = {
         "schema_version": "identity-map/v1",
         "entity_type": "fund",
@@ -111,7 +109,7 @@ def test_identity_map_cli_validates_timestamp_without_optional_provider(
     input_path = tmp_path / "identity-map.json"
     input_path.write_text(json.dumps(identity_map), encoding="utf-8")
     report_path = tmp_path / "report.json"
-    exit_code = cli["main"](
+    exit_code = validate_run_contract(
         [
             "--identity-map",
             str(input_path),
