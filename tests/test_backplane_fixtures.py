@@ -115,6 +115,18 @@ def test_consumer_cli_validates_evidence_fixture(
 
 
 @pytest.mark.usefixtures("cli_without_optional_date_time_checker")
+def test_consumer_cli_accepts_manifest_without_optional_timestamp(tmp_path: Path) -> None:
+    fixture = FIXTURES.parent / "upstream" / "doc-lineage" / "manifest.json"
+    document = json.loads(fixture.read_text(encoding="utf-8"))
+    document.pop("created_at", None)
+    input_path = tmp_path / "manifest.json"
+    input_path.write_text(json.dumps(document), encoding="utf-8")
+
+    report = _consumer_cli_report(input_path, tmp_path, conformant=True)
+    assert report["violations"] == []
+
+
+@pytest.mark.usefixtures("cli_without_optional_date_time_checker")
 @pytest.mark.parametrize(
     ("filename", "timestamp_field"), [("run.json", "recorded_at"), ("manifest.json", "created_at")]
 )
