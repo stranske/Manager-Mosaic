@@ -105,41 +105,149 @@ def test_mention_period_range_parity(
     )
 
 
+@pytest.mark.parametrize(
+    ("mention_outside_range", "omit_id", "expected"),
+    [
+        pytest.param(
+            True,
+            False,
+            [
+                ("$.periods[3].id", "None is not of type 'string'"),
+                (
+                    "$.entries[0].mentions[0].period",
+                    "mention period 'late' is outside entry range '2025Q1' to '2025Q2'",
+                ),
+            ],
+            id="mention-outside-range-with-null-id",
+        ),
+        pytest.param(
+            False,
+            False,
+            [
+                ("$.periods[2].id", "None is not of type 'string'"),
+                ("$.entries[0]", "first period '2025Q2' is after last period '2025Q1'"),
+            ],
+            id="entry-inversion-with-null-id",
+        ),
+        pytest.param(
+            False,
+            True,
+            [
+                ("$.periods[2].id", "required field is missing"),
+                ("$.entries[0]", "first period '2025Q2' is after last period '2025Q1'"),
+            ],
+            id="entry-inversion-with-missing-id",
+        ),
+    ],
+)
 def test_resolved_mention_range_is_checked_with_an_unrelated_invalid_period(
     payload: dict[str, Any],
+    mention_outside_range: bool,
+    omit_id: bool,
+    expected: list[tuple[str, str]],
 ) -> None:
     template = payload["periods"][0]
-    payload["periods"].extend([dict(template, id="late", sort=3), dict(template, id=None)])
-    payload["entries"][0]["mentions"][0]["period"] = "late"
+    if mention_outside_range:
+        payload["periods"].append(dict(template, id="late", sort=3))
+        payload["entries"][0]["mentions"][0]["period"] = "late"
+    else:
+        payload["entries"][0].update(first="2025Q2", last="2025Q1")
+    invalid_period = dict(template, id=None)
+    if omit_id:
+        del invalid_period["id"]
+    payload["periods"].append(invalid_period)
 
     violations = validate_payload(payload)
 
-    assert [(v.record_id, v.message) for v in violations] == [
-        ("$.periods[3].id", "None is not of type 'string'"),
-        (
-            "$.entries[0].mentions[0].period",
-            "mention period 'late' is outside entry range '2025Q1' to '2025Q2'",
-        ),
-    ]
+    assert [(v.record_id, v.message) for v in violations] == expected
+    with pytest.raises(ValueError) as error:
+        Store.from_dict(payload)
+    for record_id, message in expected:
+        assert f"{record_id}: {message}" in str(error.value)
 
 
-@pytest.mark.parametrize(("duplicate_id", "sort"), [("2025Q1", 0), ("2025Q2", 1), ("late", 4)])
+@pytest.mark.parametrize(
+    ("duplicate_id", "sort", "high_sort_first", "entry_bounds"),
+    [
+        pytest.param("2025Q1", 0, False, None, id="mention-first"),
+        pytest.param("2025Q2", 1, False, None, id="mention-last"),
+        pytest.param("late", 4, False, None, id="mention-period"),
+        pytest.param("2025Q1", 3, False, ("2025Q1", "2025Q2"), id="entry-first-q1-sorts-1-3"),
+        pytest.param("2025Q1", 3, True, ("2025Q1", "2025Q2"), id="entry-first-q1-sorts-3-1"),
+        pytest.param("2025Q1", 3, False, ("2025Q2", "2025Q1"), id="entry-last-q1-sorts-1-3"),
+        pytest.param("2025Q1", 3, True, ("2025Q2", "2025Q1"), id="entry-last-q1-sorts-3-1"),
+    ],
+)
 def test_ambiguous_period_keeps_duplicate_diagnostic(
-    payload: dict[str, Any], duplicate_id: str, sort: int
+    payload: dict[str, Any],
+    duplicate_id: str,
+    sort: int,
+    high_sort_first: bool,
+    entry_bounds: tuple[str, str] | None,
 ) -> None:
-    template = payload["periods"][0]
-    payload["periods"].extend(
-        [dict(template, id="late", sort=3), dict(template, id=duplicate_id, sort=sort)]
-    )
-    payload["entries"][0]["mentions"][0]["period"] = "late"
+    q1, q2 = payload["periods"]
+    duplicate = dict(q1, id=duplicate_id, sort=sort)
+    entry = payload["entries"][0]
+    if entry_bounds is None:
+        payload["periods"].extend([dict(q1, id="late", sort=3), duplicate])
+        entry["mentions"][0]["period"] = "late"
+        duplicate_index = 3
+    else:
+        first_q1, second_q1 = (duplicate, q1) if high_sort_first else (q1, duplicate)
+        payload["periods"] = [first_q1, q2, second_q1]
+        first, last = entry_bounds
+        entry.update(first=first, last=last)
+        duplicate_index = 2
+
+    raw_violations = validate_payload(payload)
+
+    message = f"identifier {duplicate_id!r} defined twice"
+    assert [(v.record_id, v.message) for v in raw_violations] == [
+        (f"$.periods[{duplicate_index}].id", message)
+    ]
+    if entry_bounds is None:
+        typed_violations = validate(Store.from_dict(payload))
+        assert [(v.record_id, v.message) for v in typed_violations] == [
+            (duplicate_id, f"{message} in periods")
+        ]
+
+
+def test_duplicate_entry_endpoint_with_agreeing_sorts_skips_inversion(
+    payload: dict[str, Any],
+) -> None:
+    q1, q2 = payload["periods"]
+    payload["periods"].append(dict(q1))
+    payload["entries"][0].update(first=q2["id"], last=q1["id"])
 
     raw_violations = validate_payload(payload)
     typed_violations = validate(Store.from_dict(payload))
 
-    message = f"identifier {duplicate_id!r} defined twice"
-    assert [(v.record_id, v.message) for v in raw_violations] == [("$.periods[3].id", message)]
+    duplicate = "identifier '2025Q1' defined twice"
+    assert [(v.record_id, v.message) for v in raw_violations] == [("$.periods[2].id", duplicate)]
     assert [(v.record_id, v.message) for v in typed_violations] == [
-        (duplicate_id, f"{message} in periods")
+        ("2025Q1", f"{duplicate} in periods")
+    ]
+
+
+def test_entry_inversion_is_reported_with_an_unrelated_duplicate_period(
+    payload: dict[str, Any],
+) -> None:
+    q1, q2 = payload["periods"]
+    payload["periods"].extend([dict(q1, id="late", sort=3), dict(q1, id="late", sort=4)])
+    payload["entries"][0].update(first=q2["id"], last=q1["id"])
+
+    raw_violations = validate_payload(payload)
+    typed_violations = validate(Store.from_dict(payload))
+
+    inversion = "first period '2025Q2' is after last period '2025Q1'"
+    duplicate = "identifier 'late' defined twice"
+    assert [(v.record_id, v.message) for v in raw_violations] == [
+        ("$.periods[3].id", duplicate),
+        ("$.entries[0]", inversion),
+    ]
+    assert [(v.record_id, v.message) for v in typed_violations] == [
+        ("late", f"{duplicate} in periods"),
+        ("alpha-fund", inversion),
     ]
 
 
@@ -211,17 +319,38 @@ def test_missing_fields_are_each_reported_once(payload: dict[str, Any]) -> None:
     ]
 
 
-def test_bad_sort_skips_only_range_check(payload: dict[str, Any]) -> None:
-    payload["periods"][0]["sort"] = None
-    payload["entries"][0]["first"] = "2025Q2"
-    payload["entries"][0]["last"] = "2025Q1"
-    payload["entries"][0]["status"] = "INVALID"
+@pytest.mark.parametrize(
+    ("period_index", "bad_sort"),
+    [
+        pytest.param(0, None, id="invalid-last-sort"),
+        pytest.param(1, None, id="invalid-first-sort"),
+        pytest.param(0, -math.inf, id="infinite-last-sort"),
+        pytest.param(1, math.inf, id="infinite-first-sort"),
+    ],
+)
+def test_bad_sort_skips_only_range_check(
+    payload: dict[str, Any], period_index: int, bad_sort: float | None
+) -> None:
+    payload["periods"][period_index]["sort"] = bad_sort
+    valid_period = payload["periods"][1 - period_index]
+    payload["periods"].append(dict(valid_period, id="late", sort=3))
+    entry = payload["entries"][0]
+    payload["entries"].append(
+        dict(entry, id="independent-fund", first="late", last=valid_period["id"], mentions=[])
+    )
+    entry.update(first="2025Q2", last="2025Q1", status="INVALID")
 
     violations = validate_payload(payload)
 
-    assert any(v.record_id == "$.periods[0].sort" for v in violations)
+    assert any(v.record_id == f"$.periods[{period_index}].sort" for v in violations)
     assert any(v.record_id == "$.entries[0].status" for v in violations)
-    assert all("after last period" not in v.message for v in violations)
+    assert [(v.record_id, v.message) for v in violations if "after last period" in v.message] == [
+        ("$.entries[1]", f"first period 'late' is after last period {valid_period['id']!r}")
+    ]
+    with pytest.raises(ValueError) as error:
+        Store.from_dict(payload)
+    assert all(f"{v.record_id}: {v.message}" in str(error.value) for v in violations)
+    assert str(error.value).count("after last period") == 1
 
 
 @pytest.mark.parametrize("bad", [None, [], "text", 3])

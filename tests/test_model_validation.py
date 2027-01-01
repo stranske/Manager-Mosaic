@@ -78,6 +78,29 @@ def test_inverted_entry_period_range_is_reported() -> None:
     assert derive_gaps(broken) == ()
 
 
+@pytest.mark.parametrize("high_sort_first", [False, True], ids=["q1-sorts-1-3", "q1-sorts-3-1"])
+@pytest.mark.parametrize(
+    ("first", "last"),
+    [("2025Q1", "2025Q2"), ("2025Q2", "2025Q1")],
+    ids=["duplicate-first", "duplicate-last"],
+)
+def test_duplicated_entry_endpoints_report_duplicate_not_inversion(
+    high_sort_first: bool, first: str, last: str
+) -> None:
+    payload = json.loads((FIXTURES / "minimal_store.json").read_text(encoding="utf-8"))
+    q1, q2 = payload["periods"]
+    duplicate = dict(q1, sort=3)
+    first_q1, second_q1 = (duplicate, q1) if high_sort_first else (q1, duplicate)
+    payload["periods"] = [first_q1, q2, second_q1]
+    payload["entries"][0].update(first=first, last=last)
+
+    broken = Store.from_dict(payload)
+    violations = validate(broken)
+
+    message = "identifier '2025Q1' defined twice in periods"
+    assert [(v.record_id, v.message) for v in violations] == [("2025Q1", message)]
+
+
 @pytest.mark.parametrize(
     ("period_id", "outside"),
     [("early", True), ("2025Q1", False), ("2025Q2", False), ("late", True)],
@@ -218,6 +241,46 @@ def test_none_period_sort_does_not_abort_validation() -> None:
     assert any(
         record_id == "alpha-fund" and "missing-period" in message for record_id, message in messages
     )
+
+
+@pytest.mark.parametrize(
+    ("period_index", "bad_sort", "sort_message"),
+    [
+        pytest.param(0, None, "sort must be a finite number", id="invalid-last-sort"),
+        pytest.param(1, None, "sort must be a finite number", id="invalid-first-sort"),
+        pytest.param(0, -math.inf, "sort must be finite, got -inf", id="infinite-last-sort"),
+        pytest.param(1, math.inf, "sort must be finite, got inf", id="infinite-first-sort"),
+    ],
+)
+def test_bad_period_sort_skips_only_entry_range_check(
+    period_index: int, bad_sort: float | None, sort_message: str
+) -> None:
+    broken = _typed_sort(bad_sort, period_index=period_index)
+    valid_period = broken.periods[1 - period_index]
+    late_period = replace(valid_period, id="late", sort=3)
+    original_entry = broken.entries[0]
+    broken = replace(
+        broken,
+        periods=(*broken.periods, late_period),
+        entries=(
+            replace(original_entry, first="2025Q2", last="2025Q1", status="INVALID"),
+            replace(
+                original_entry,
+                id="independent-fund",
+                first="late",
+                last=valid_period.id,
+                mentions=(),
+            ),
+        ),
+    )
+
+    violations = validate(broken)
+
+    assert [(v.record_id, v.message) for v in violations] == [
+        (broken.periods[period_index].id, sort_message),
+        ("alpha-fund", "status 'INVALID' is not allowed for 'position' entries"),
+        ("independent-fund", f"first period 'late' is after last period {valid_period.id!r}"),
+    ]
 
 
 def test_nonnumeric_period_sorts_are_violations_without_aborting() -> None:
@@ -925,9 +988,11 @@ def _typed_mention(**changes: Any) -> Store:
     return replace(store, entries=(replace(store.entries[0], mentions=(item,)),))
 
 
-def _typed_sort(value: Any) -> Store:
+def _typed_sort(value: Any, *, period_index: int = 0) -> Store:
     store = _load("minimal_store.json")
-    return replace(store, periods=(replace(store.periods[0], sort=value), *store.periods[1:]))
+    periods = list(store.periods)
+    periods[period_index] = replace(periods[period_index], sort=value)
+    return replace(store, periods=tuple(periods))
 
 
 def test_payload_collects_structural_and_independent_semantic_defects() -> None:
