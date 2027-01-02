@@ -138,9 +138,10 @@ def _write_valid_fact_set(
 
 def _install_fake_worker(
     monkeypatch: pytest.MonkeyPatch,
-    values_by_pdf_name: dict[str, list[float]],
+    values_by_pdf: dict[str, list[float]],
     *,
     no_text_names: set[str] | None = None,
+    pdf_root: Path | None = None,
 ) -> None:
     """Stub ``extract_folder._run_worker`` while exercising real discovery, hashing, and validation."""
     no_text = no_text_names or set()
@@ -167,7 +168,8 @@ def _install_fake_worker(
             extract_folder_module._write_result_json(doc_dir / "result.json", result)
             return 0, "", ""
 
-        fee_values = values_by_pdf_name.get(pdf_path.name, [])
+        pdf_key = pdf_path.relative_to(pdf_root).as_posix() if pdf_root else pdf_path.name
+        fee_values = values_by_pdf.get(pdf_key, [])
         _write_valid_fact_set(
             doc_dir / "dl",
             pdf_path=pdf_path,
@@ -248,7 +250,7 @@ def test_scan_line_for_real_memo_pair(
     ("first_path", "second_path"),
     [
         ("atlas-a-1-2025-01-01.pdf", "atlas-a.1-2025-01-01.pdf"),
-        ("atlas-a-1/memo-2025-01-01.pdf", "atlas-a.1/report-2025-01-01.pdf"),
+        ("atlas-a-1/memo-2025-01-01.pdf", "atlas-a.1/memo-2025-01-01.pdf"),
     ],
     ids=["filename-fragments", "subfolder-fragments"],
 )
@@ -272,7 +274,14 @@ def test_scan_rejects_fund_map_slug_collision(
         pdf.parent.mkdir(parents=True, exist_ok=True)
         pdf.write_bytes(_text_pdf(pdf.relative_to(tree_root).as_posix()))
     monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
-    _install_fake_worker(monkeypatch, {first_pdf.name: [0.01], second_pdf.name: [0.02]})
+    _install_fake_worker(
+        monkeypatch,
+        {
+            first_pdf.relative_to(tree_root).as_posix(): [0.01],
+            second_pdf.relative_to(tree_root).as_posix(): [0.02],
+        },
+        pdf_root=tree_root,
+    )
     fund_map = tmp_path / "fund-map.json"
     out_dir = tmp_path / "scan-run"
     detail_path = out_dir / "scan-detail.csv"
@@ -411,13 +420,16 @@ def test_scan_reports_no_disagreement_when_all_pdfs_are_unmapped(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     manager_dir = tmp_path / "Atlas"
-    manager_dir.mkdir()
-    letter = "letter-2025-01-01.pdf"
-    report = "report-2025-01-01.pdf"
-    (manager_dir / letter).write_bytes(_text_pdf("Management fee 1.00%"))
-    (manager_dir / report).write_bytes(_text_pdf("Management fee 2.00%"))
+    fees = {
+        "packet-1/report-2025-01-01.pdf": [0.01],
+        "packet-2/report-2025-01-01.pdf": [0.02],
+    }
+    for relative_path, (fee,) in fees.items():
+        pdf = manager_dir / relative_path
+        pdf.parent.mkdir(parents=True)
+        pdf.write_bytes(_text_pdf(f"Management fee {fee:.2%}"))
     monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
-    _install_fake_worker(monkeypatch, {letter: [0.01], report: [0.02]})
+    _install_fake_worker(monkeypatch, fees, pdf_root=manager_dir)
     fund_map = _write_fund_map(
         tmp_path / "fund-map.json",
         [("Atlas Fund A", ["atlas-a-"]), ("Atlas Fund B", ["atlas-b-"])],
@@ -436,10 +448,11 @@ def test_scan_reports_no_disagreement_when_all_pdfs_are_unmapped(
     ]
     assert "2 PDFs did not match the fund map" in captured.err
     rows = _read_csv(out_dir / "scan-detail.csv")
-    assert {row["paths"]: (row["fund_basis"], row["values"]) for row in rows} == {
-        letter: ("unmapped", "[0.01]"),
-        report: ("unmapped", "[0.02]"),
+    assert {Path(row["paths"]): (row["fund_basis"], row["values"]) for row in rows} == {
+        Path(relative_path): ("unmapped", json.dumps(values))
+        for relative_path, values in fees.items()
     }
+    assert len({row["entity_ref"] for row in rows}) == 2
 
 
 def test_zero_is_printed_not_omitted(
