@@ -114,6 +114,32 @@ def _write_fund_map(path: Path) -> None:
     )
 
 
+def test_extract_folder_rejects_colliding_fund_names_before_running_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager_dir = tmp_path / "Atlas"
+    manager_dir.mkdir()
+    (manager_dir / "atlas-a-1-2025-01-01.pdf").write_bytes(_text_pdf("Management fee 1.00%"))
+    (manager_dir / "atlas-a.1-2025-01-01.pdf").write_bytes(_text_pdf("Management fee 2.00%"))
+    fund_map = {
+        "funds": [
+            {"fund": "Atlas Fund A-1", "match": ["atlas-a-1"]},
+            {"fund": "Atlas Fund A.1", "match": ["atlas-a.1"]},
+        ]
+    }
+    out_dir = tmp_path / "out"
+
+    def unexpected_worker(command: list[str], *, timeout_seconds: int) -> tuple[int, str, str]:
+        pytest.fail("Extraction started with an ambiguous fund map")
+
+    monkeypatch.setattr(extract_folder_module, "_run_worker", unexpected_worker)
+
+    with pytest.raises(ValueError, match=r"both resolve to fund:atlas_fund_a_1"):
+        extract_folder(manager_dir, out_dir, fund_map=fund_map)
+
+    assert not out_dir.exists()
+
+
 def test_real_memos_give_expected_statements(
     producers_installed: None,
     tmp_path: Path,

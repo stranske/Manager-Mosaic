@@ -334,7 +334,7 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
         "atlas-a-memo-2025-01-01.pdf": [0.01],
         "atlas-a-report-2025-01-01.pdf": [0.01],
         "atlas-b-memo-2025-01-01.pdf": [0.02],
-        "letter-2025-01-01.pdf": [0.01],
+        "letter-2025-01-01.pdf": [0.015],
         "update-2025-01-01.pdf": [0.02],
     }
     for filename in fees:
@@ -366,7 +366,7 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
     unmapped = [row for row in rows if row["fund_basis"] == "unmapped"]
     path_prefix = Path(manager_dir.name) if tree else Path()
     assert {Path(row["paths"]): row["values"] for row in unmapped} == {
-        path_prefix / "letter-2025-01-01.pdf": "[0.01]",
+        path_prefix / "letter-2025-01-01.pdf": "[0.015]",
         path_prefix / "update-2025-01-01.pdf": "[0.02]",
     }
     assert len({row["entity_ref"] for row in unmapped}) == 2
@@ -387,7 +387,7 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
     captured = capsys.readouterr()
     assert captured.out.splitlines() == [
         "funds with a management fee stated in two or more documents: 2; "
-        "of those disagreeing: 0; PDFs scanned: 5; skipped without a text layer: 0"
+        "of those disagreeing: 1; PDFs scanned: 5; skipped without a text layer: 0"
     ]
     assert "did not match the fund map" not in captured.err
     rows = _read_csv(out_dir / "scan-detail.csv")
