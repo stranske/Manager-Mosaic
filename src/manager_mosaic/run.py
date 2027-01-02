@@ -319,27 +319,24 @@ def run_manager(
         producers_meta: dict[str, Any] | None = None
         result_path = doc_dir / "result.json"
         if result_path.is_file():
+            result_error: str | None = None
+            result_payload: Any = None
             try:
                 result_payload = json.loads(result_path.read_text(encoding="utf-8"))
             except OSError as exc:
+                result_error = str(exc)
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                result_error = f"invalid JSON in result.json ({exc})"
+            else:
+                if not isinstance(result_payload, dict):
+                    result_error = "result.json is not a JSON object"
+            if result_error is not None:
+                # Without a readable result, nothing ties the cached facts to this fund.
                 note_document_error(
-                    fund,
-                    {**document, "stage": "read_facts", "message": str(exc)},
+                    fund, {**document, "stage": "read_facts", "message": result_error}
                 )
-                result_payload = None
-            except json.JSONDecodeError as exc:
-                note_document_error(
-                    fund,
-                    {
-                        **document,
-                        "stage": "read_facts",
-                        "message": f"invalid JSON in result.json ({exc})",
-                    },
-                )
-                result_payload = None
-            if isinstance(result_payload, dict) and isinstance(
-                result_payload.get("producers"), dict
-            ):
+                continue
+            if isinstance(result_payload.get("producers"), dict):
                 producers_meta = result_payload["producers"]
         for sub, sub_status, message in scan.iter_producer_errors(
             producers_meta, entity_ref=entity_ref
