@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import tempfile
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -123,29 +124,46 @@ def load_fund_map(path: Path | None) -> dict[str, Any] | None:
     return payload
 
 
+def _fund_map_entries(fund_map: dict[str, Any]) -> Iterator[tuple[str, list[Any]]]:
+    funds = fund_map.get("funds")
+    if not isinstance(funds, list):
+        return
+    for entry in funds:
+        if isinstance(entry, dict):
+            name = entry.get("fund")
+            matches = entry.get("match")
+            if isinstance(name, str) and isinstance(matches, list):
+                yield name, matches
+
+
+def _validate_fund_map(fund_map: dict[str, Any]) -> None:
+    """Reject maps that would assign the same fund reference to distinct names."""
+    names_by_slug: dict[str, str] = {}
+    for name, _ in _fund_map_entries(fund_map):
+        slug = fund_slug(name)
+        prior_name = names_by_slug.setdefault(slug, name)
+        if prior_name != name:
+            raise ValueError(
+                f"fund map names {prior_name!r} and {name!r} both resolve to fund:{slug}; "
+                "use fund names with distinct identifiers"
+            )
+
+
 def resolve_fund(
     relative_path: Path,
     manager_name: str,
     fund_map: dict[str, Any] | None,
     *,
     default_entity_ref: str | None = None,
-) -> tuple[str, str, str]:
-    """Return ``(fund_name, entity_ref, fund_basis)``."""
+) -> tuple[str, str | None, str]:
+    """Return ``(fund_name, entity_ref, fund_basis)`` with no fund ref for an unmapped PDF."""
     rel_text = relative_path.as_posix().casefold()
     if fund_map is not None:
-        funds = fund_map.get("funds")
-        if isinstance(funds, list):
-            for entry in funds:
-                if not isinstance(entry, dict):
-                    continue
-                fund_name = entry.get("fund")
-                matches = entry.get("match")
-                if not isinstance(fund_name, str) or not isinstance(matches, list):
-                    continue
-                for fragment in matches:
-                    if isinstance(fragment, str) and fragment.casefold() in rel_text:
-                        slug = fund_slug(fund_name)
-                        return fund_name, f"fund:{slug}", "fund_map"
+        for fund_name, matches in _fund_map_entries(fund_map):
+            for fragment in matches:
+                if isinstance(fragment, str) and fragment.casefold() in rel_text:
+                    return fund_name, f"fund:{fund_slug(fund_name)}", "fund_map"
+        return "Unmapped PDF", None, "unmapped"
     if default_entity_ref is not None:
         return manager_name, default_entity_ref, "manager_folder"
     slug = fund_slug(manager_name)

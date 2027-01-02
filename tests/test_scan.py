@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from manager_mosaic import extract_folder as extract_folder_module
+from manager_mosaic import run as run_module
 from manager_mosaic import scan
 from manager_mosaic.documents import WORKER_VERSION, group_by_content
 from manager_mosaic.run import main
@@ -239,6 +240,86 @@ def test_scan_line_for_real_memo_pair(
     assert (out_dir / "scan-detail.csv").is_file()
     assert (out_dir / "scan-errors.csv").is_file()
     assert not (out_dir / "funds").exists()
+
+
+def test_scan_rejects_fund_map_slug_collision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Atlas"
+    manager_dir.mkdir()
+    first_pdf = "atlas-a-1-2025-01-01.pdf"
+    second_pdf = "atlas-a.1-2025-01-01.pdf"
+    (manager_dir / first_pdf).write_bytes(_text_pdf("Atlas Fund A-1 fee"))
+    (manager_dir / second_pdf).write_bytes(_text_pdf("Atlas Fund A.1 fee"))
+    monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
+    _install_fake_worker(monkeypatch, {first_pdf: [0.01], second_pdf: [0.02]})
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json",
+        [("Atlas Fund A-1", ["atlas-a-1"]), ("Atlas Fund A.1", ["atlas-a.1"])],
+    )
+    out_dir = tmp_path / "scan-run"
+
+    exit_code = main(
+        ["--scan", str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]
+    )
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert exit_code == 2
+    assert "Atlas Fund A-1" in captured.err
+    assert "Atlas Fund A.1" in captured.err
+    assert "fund:atlas_fund_a_1" in captured.err
+    assert not out_dir.exists()
+
+
+def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Atlas Fund A"
+    manager_dir.mkdir()
+    fees = {
+        "atlas-a-memo-2025-01-01.pdf": [0.01],
+        "atlas-a-report-2025-01-01.pdf": [0.01],
+        "atlas-b-memo-2025-01-01.pdf": [0.02],
+        "memo-2025-01-01.pdf": [0.01],
+        "report-2025-01-01.pdf": [0.02],
+    }
+    for filename in fees:
+        (manager_dir / filename).write_bytes(_text_pdf(filename))
+    monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
+    _install_fake_worker(monkeypatch, fees)
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json",
+        [("Atlas Fund A", ["atlas-a-"]), ("Atlas Fund B", ["atlas-b-"])],
+    )
+    out_dir = tmp_path / "scan-run"
+
+    assert (
+        main(["--scan", str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)])
+        == 0
+    )
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 0; PDFs scanned: 5; skipped without a text layer: 0"
+    ]
+    assert "2 PDFs did not match the fund map" in captured.err
+    rows = _read_csv(out_dir / "scan-detail.csv")
+    unmapped = [row for row in rows if row["fund_basis"] == "unmapped"]
+    assert {row["paths"]: row["values"] for row in unmapped} == {
+        "memo-2025-01-01.pdf": "[0.01]",
+        "report-2025-01-01.pdf": "[0.02]",
+    }
+    assert len({row["entity_ref"] for row in unmapped}) == 2
+    assert {row["entity_ref"] for row in rows if row["fund_basis"] == "fund_map"} == {
+        "fund:atlas_fund_a",
+        "fund:atlas_fund_b",
+    }
 
 
 def test_zero_is_printed_not_omitted(
