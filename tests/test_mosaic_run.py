@@ -390,6 +390,7 @@ def test_corrupt_result_json_withholds_only_its_own_document(
     for sha, fund, producer, fixture, as_of in documents:
         doc_dir = out_dir / "documents" / sha
         shutil.copytree(UPSTREAM / fixture, doc_dir / producer)
+        (doc_dir / "result.json").write_text("{}", encoding="utf-8")
         records.append(
             {
                 "sha256": sha,
@@ -400,11 +401,6 @@ def test_corrupt_result_json_withholds_only_its_own_document(
             }
         )
     (out_dir / "documents.json").write_text(json.dumps(records), encoding="utf-8")
-    (out_dir / "documents" / RI_SHA / "result.json").write_bytes(corrupt)
-    (out_dir / "documents" / NJ_SHA / "result.json").write_text("{}", encoding="utf-8")
-    old_page = out_dir / "funds" / "alpha_fund" / "alpha_fund.html"
-    old_page.parent.mkdir(parents=True)
-    old_page.write_text("stale report", encoding="utf-8")
 
     run_stage = run_module._run_stage
 
@@ -422,17 +418,28 @@ def test_corrupt_result_json_withholds_only_its_own_document(
     fund_map = _write_fund_map(
         tmp_path / "fund-map.json", [("Alpha Fund", ["alpha"]), ("Beta Fund", ["beta"])]
     )
+    argv = [str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]
+    summary_path = out_dir / "run-summary.json"
+    alpha_page = out_dir / "funds" / "alpha_fund" / "alpha_fund.html"
+    beta_page = out_dir / "funds" / "beta_fund" / "beta_fund.html"
 
-    assert main([str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]) == 1
+    assert main(argv) == 0
+    assert _stdout_counts(capsys)["pages_written"] == 2
+    assert json.loads(summary_path.read_text(encoding="utf-8"))["pages_written"] == 2
+    assert alpha_page.is_file()
+    beta_page.unlink()
 
+    (out_dir / "documents" / RI_SHA / "result.json").write_bytes(corrupt)
+
+    assert main(argv) == 1
     assert _stdout_counts(capsys)["pages_written"] == 1
-    summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["pages_written"] == 1
     [error] = summary["document_errors"]
     assert error["sha256"] == RI_SHA
     assert error["stage"] == "read_facts"
     assert "result.json" in error["message"]
-    assert not old_page.exists()
-    beta_page = out_dir / "funds" / "beta_fund" / "beta_fund.html"
+    assert not alpha_page.exists()
     assert beta_page.read_text(encoding="utf-8") == "Beta Fund"
 
 
