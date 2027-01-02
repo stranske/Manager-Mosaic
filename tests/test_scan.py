@@ -318,8 +318,8 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
         "atlas-a-memo-2025-01-01.pdf": [0.01],
         "atlas-a-report-2025-01-01.pdf": [0.01],
         "atlas-b-memo-2025-01-01.pdf": [0.02],
-        "memo-2025-01-01.pdf": [0.01],
-        "report-2025-01-01.pdf": [0.02],
+        "letter-2025-01-01.pdf": [0.01],
+        "update-2025-01-01.pdf": [0.02],
     }
     for filename in fees:
         (manager_dir / filename).write_bytes(_text_pdf(filename))
@@ -337,7 +337,8 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
         assert main(scan_args) == 0
         assert "of those disagreeing: 1;" in capsys.readouterr().out
 
-    assert main([*scan_args, "--fund-map", str(fund_map)]) == 0
+    mapped_scan_args = [*scan_args, "--fund-map", str(fund_map)]
+    assert main(mapped_scan_args) == 0
 
     captured = capsys.readouterr()
     assert captured.out.splitlines() == [
@@ -349,13 +350,38 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
     unmapped = [row for row in rows if row["fund_basis"] == "unmapped"]
     path_prefix = Path(manager_dir.name) if tree else Path()
     assert {Path(row["paths"]): row["values"] for row in unmapped} == {
-        path_prefix / "memo-2025-01-01.pdf": "[0.01]",
-        path_prefix / "report-2025-01-01.pdf": "[0.02]",
+        path_prefix / "letter-2025-01-01.pdf": "[0.01]",
+        path_prefix / "update-2025-01-01.pdf": "[0.02]",
     }
     assert len({row["entity_ref"] for row in unmapped}) == 2
     assert {row["entity_ref"] for row in rows if row["fund_basis"] == "fund_map"} == {
         "fund:atlas_fund_a",
         "fund:atlas_fund_b",
+    }
+
+    _write_fund_map(
+        fund_map,
+        [
+            ("Atlas Fund A", ["atlas-a-", "letter-2025-01-01.pdf"]),
+            ("Atlas Fund B", ["atlas-b-", "update-2025-01-01.pdf"]),
+        ],
+    )
+    assert main(mapped_scan_args) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 2; "
+        "of those disagreeing: 0; PDFs scanned: 5; skipped without a text layer: 0"
+    ]
+    assert "did not match the fund map" not in captured.err
+    rows = _read_csv(out_dir / "scan-detail.csv")
+    assert {row["fund_basis"] for row in rows} == {"fund_map"}
+    assert {Path(row["paths"]): row["entity_ref"] for row in rows} == {
+        path_prefix / "atlas-a-memo-2025-01-01.pdf": "fund:atlas_fund_a",
+        path_prefix / "atlas-a-report-2025-01-01.pdf": "fund:atlas_fund_a",
+        path_prefix / "atlas-b-memo-2025-01-01.pdf": "fund:atlas_fund_b",
+        path_prefix / "letter-2025-01-01.pdf": "fund:atlas_fund_a",
+        path_prefix / "update-2025-01-01.pdf": "fund:atlas_fund_b",
     }
 
 
