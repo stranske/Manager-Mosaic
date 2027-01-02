@@ -243,20 +243,30 @@ def test_scan_line_for_real_memo_pair(
 
 
 @pytest.mark.parametrize("tree", [False, True], ids=["manager", "tree"])
+@pytest.mark.parametrize(
+    ("first_path", "second_path"),
+    [
+        ("atlas-a-1-2025-01-01.pdf", "atlas-a.1-2025-01-01.pdf"),
+        ("atlas-a-1/memo-2025-01-01.pdf", "atlas-a.1/report-2025-01-01.pdf"),
+    ],
+    ids=["filename-fragments", "subfolder-fragments"],
+)
 def test_scan_rejects_fund_map_slug_collision(
     tree: bool,
+    first_path: str,
+    second_path: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     manager_dir = tmp_path / "managers" / "Atlas"
-    manager_dir.mkdir(parents=True)
-    first_pdf = "atlas-a-1-2025-01-01.pdf"
-    second_pdf = "atlas-a.1-2025-01-01.pdf"
-    (manager_dir / first_pdf).write_bytes(_text_pdf("Atlas Fund A-1 fee"))
-    (manager_dir / second_pdf).write_bytes(_text_pdf("Atlas Fund A.1 fee"))
+    first_pdf = manager_dir / first_path
+    second_pdf = manager_dir / second_path
+    for pdf in (first_pdf, second_pdf):
+        pdf.parent.mkdir(parents=True, exist_ok=True)
+        pdf.write_bytes(_text_pdf(pdf.relative_to(manager_dir).as_posix()))
     monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
-    _install_fake_worker(monkeypatch, {first_pdf: [0.01], second_pdf: [0.02]})
+    _install_fake_worker(monkeypatch, {first_pdf.name: [0.01], second_pdf.name: [0.02]})
     fund_map = _write_fund_map(
         tmp_path / "fund-map.json",
         [("Atlas Fund A-1", ["atlas-a-1"]), ("Atlas Fund A.1", ["atlas-a.1"])],
@@ -293,15 +303,17 @@ def test_scan_rejects_fund_map_slug_collision(
     }
 
 
+@pytest.mark.parametrize("tree", [False, True], ids=["manager", "tree"])
 @pytest.mark.parametrize("reuse_output", [False, True], ids=["fresh", "cached"])
 def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
+    tree: bool,
     reuse_output: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    manager_dir = tmp_path / "Atlas Fund A"
-    manager_dir.mkdir()
+    manager_dir = tmp_path / "managers" / "Atlas Fund A"
+    manager_dir.mkdir(parents=True)
     fees = {
         "atlas-a-memo-2025-01-01.pdf": [0.01],
         "atlas-a-report-2025-01-01.pdf": [0.01],
@@ -318,7 +330,8 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
         [("Atlas Fund A", ["atlas-a-"]), ("Atlas Fund B", ["atlas-b-"])],
     )
     out_dir = tmp_path / "scan-run"
-    scan_args = ["--scan", str(manager_dir), "--output", str(out_dir)]
+    target_args = ["--tree", str(manager_dir.parent)] if tree else [str(manager_dir)]
+    scan_args = ["--scan", *target_args, "--output", str(out_dir)]
     if reuse_output:
         # Populate the cache with manager-wide identities before applying the map.
         assert main(scan_args) == 0
@@ -334,9 +347,10 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
     assert "2 PDFs did not match the fund map" in captured.err
     rows = _read_csv(out_dir / "scan-detail.csv")
     unmapped = [row for row in rows if row["fund_basis"] == "unmapped"]
-    assert {row["paths"]: row["values"] for row in unmapped} == {
-        "memo-2025-01-01.pdf": "[0.01]",
-        "report-2025-01-01.pdf": "[0.02]",
+    path_prefix = Path(manager_dir.name) if tree else Path()
+    assert {Path(row["paths"]): row["values"] for row in unmapped} == {
+        path_prefix / "memo-2025-01-01.pdf": "[0.01]",
+        path_prefix / "report-2025-01-01.pdf": "[0.02]",
     }
     assert len({row["entity_ref"] for row in unmapped}) == 2
     assert {row["entity_ref"] for row in rows if row["fund_basis"] == "fund_map"} == {
