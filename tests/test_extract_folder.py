@@ -114,8 +114,12 @@ def _write_fund_map(path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("cli", [False, True], ids=["api", "cli"])
 def test_extract_folder_rejects_colliding_fund_names_before_running_workers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    cli: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     manager_dir = tmp_path / "Atlas"
     manager_dir.mkdir()
@@ -134,8 +138,20 @@ def test_extract_folder_rejects_colliding_fund_names_before_running_workers(
 
     monkeypatch.setattr(extract_folder_module, "_run_worker", unexpected_worker)
 
-    with pytest.raises(ValueError, match=r"both resolve to fund:atlas_fund_a_1"):
-        extract_folder(manager_dir, out_dir, fund_map=fund_map)
+    if cli:
+        fund_map_path = tmp_path / "fund-map.json"
+        fund_map_path.write_text(json.dumps(fund_map), encoding="utf-8")
+        assert (
+            main([str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map_path)])
+            == 2
+        )
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "'Atlas Fund A-1' and 'Atlas Fund A.1'" in captured.err
+        assert "both resolve to fund:atlas_fund_a_1" in captured.err
+    else:
+        with pytest.raises(ValueError, match=r"both resolve to fund:atlas_fund_a_1"):
+            extract_folder(manager_dir, out_dir, fund_map=fund_map)
 
     assert not out_dir.exists()
 
