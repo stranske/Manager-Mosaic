@@ -374,19 +374,56 @@ def test_corrupt_cached_result_does_not_publish_old_fund_facts(
 @pytest.mark.parametrize("corrupt", _CORRUPT_RESULTS.values(), ids=_CORRUPT_RESULTS.keys())
 def test_corrupt_result_json_withholds_only_its_own_document(
     corrupt: bytes,
-    completed_two_fund_run: tuple[list[str], Path],
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A result that is unusable after extraction is reported and the other funds still render."""
-    argv, out_dir = completed_two_fund_run
+    manager_dir = tmp_path / "Manager"
+    manager_dir.mkdir()
+    out_dir = tmp_path / "run"
+    documents = [
+        (RI_SHA, "alpha", "dl", "doc-lineage-real-documents", "2025-02-26"),
+        (NJ_SHA, "beta", "imi", "inv-man-intake-real-documents", "2025-01-23"),
+    ]
+    records = []
+    for sha, fund, producer, fixture, as_of in documents:
+        doc_dir = out_dir / "documents" / sha
+        shutil.copytree(UPSTREAM / fixture, doc_dir / producer)
+        records.append(
+            {
+                "sha256": sha,
+                "paths": [f"{fund}.pdf"],
+                "entity_ref": f"fund:{fund}_fund",
+                "as_of": as_of,
+                "status": "ok",
+            }
+        )
+    (out_dir / "documents.json").write_text(json.dumps(records), encoding="utf-8")
     (out_dir / "documents" / RI_SHA / "result.json").write_bytes(corrupt)
-    (out_dir / "run-summary.json").unlink()
+    (out_dir / "documents" / NJ_SHA / "result.json").write_text("{}", encoding="utf-8")
+    old_page = out_dir / "funds" / "alpha_fund" / "alpha_fund.html"
+    old_page.parent.mkdir(parents=True)
+    old_page.write_text("stale report", encoding="utf-8")
+
+    run_stage = run_module._run_stage
+
+    def stub_renderer(command: list[str]) -> tuple[int, str, str]:
+        if command[2] == "deliverable_render.cli.render_html":
+            page = Path(command[command.index("--out") + 1])
+            page.write_text(command[-1], encoding="utf-8")
+            return 0, "", ""
+        return run_stage(command)
+
     monkeypatch.setattr(
         run_module, "extract_folder", lambda *_, **__: {"documents": 2, "no_text_layer": 0}
     )
+    monkeypatch.setattr(run_module, "_run_stage", stub_renderer)
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json", [("Alpha Fund", ["alpha"]), ("Beta Fund", ["beta"])]
+    )
 
-    assert main(argv) == 1
+    assert main([str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]) == 1
 
     assert _stdout_counts(capsys)["pages_written"] == 1
     summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
@@ -394,8 +431,9 @@ def test_corrupt_result_json_withholds_only_its_own_document(
     assert error["sha256"] == RI_SHA
     assert error["stage"] == "read_facts"
     assert "result.json" in error["message"]
-    assert not (out_dir / "funds" / "alpha_fund" / "alpha_fund.html").exists()
-    assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
+    assert not old_page.exists()
+    beta_page = out_dir / "funds" / "beta_fund" / "beta_fund.html"
+    assert beta_page.read_text(encoding="utf-8") == "Beta Fund"
 
 
 @pytest.mark.parametrize("failed_status", ["error", "entity_ref_mismatch"])

@@ -927,14 +927,19 @@ def _stub_worker_result(
     extract_folder_module._write_result_json(doc_dir / "result.json", payload)
 
 
-def test_malformed_cached_result_is_rerun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("cached_result", [b"{ incomplete", b"[]", b"{\xff}"])
+def test_malformed_cached_result_is_rerun(
+    cached_result: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     manager_dir = tmp_path / "Manager"
     manager_dir.mkdir()
     shutil.copy(RI_PDF, manager_dir / "memo.pdf")
     out_dir = tmp_path / "out"
     doc_dir = out_dir / "documents" / RI_SHA
-    doc_dir.mkdir(parents=True)
-    (doc_dir / "result.json").write_text("{ incomplete", encoding="utf-8")
+    cached_run = doc_dir / "dl"
+    cached_run.mkdir(parents=True)
+    shutil.copy(UPSTREAM / "doc-lineage-real-documents" / "facts.json", cached_run)
+    (doc_dir / "result.json").write_bytes(cached_result)
 
     scheduled: list[bool] = []
 
