@@ -242,7 +242,7 @@ def test_scan_line_for_real_memo_pair(
     assert not (out_dir / "funds").exists()
 
 
-@pytest.mark.parametrize("tree", [False, True], ids=["manager", "tree"])
+@pytest.mark.parametrize("layout", ["manager", "tree", "multi-manager-tree"])
 @pytest.mark.parametrize("reuse_output", [False, True], ids=["fresh", "cached"])
 @pytest.mark.parametrize(
     ("first_path", "second_path"),
@@ -253,7 +253,7 @@ def test_scan_line_for_real_memo_pair(
     ids=["filename-fragments", "subfolder-fragments"],
 )
 def test_scan_rejects_fund_map_slug_collision(
-    tree: bool,
+    layout: str,
     reuse_output: bool,
     first_path: str,
     second_path: str,
@@ -261,18 +261,22 @@ def test_scan_rejects_fund_map_slug_collision(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    manager_dir = tmp_path / "managers" / "Atlas"
+    tree_root = tmp_path / "managers"
+    manager_dir = tree_root / "Atlas"
+    second_manager_dir = (
+        tree_root / "Other Manager" if layout == "multi-manager-tree" else manager_dir
+    )
     first_pdf = manager_dir / first_path
-    second_pdf = manager_dir / second_path
+    second_pdf = second_manager_dir / second_path
     for pdf in (first_pdf, second_pdf):
         pdf.parent.mkdir(parents=True, exist_ok=True)
-        pdf.write_bytes(_text_pdf(pdf.relative_to(manager_dir).as_posix()))
+        pdf.write_bytes(_text_pdf(pdf.relative_to(tree_root).as_posix()))
     monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
     _install_fake_worker(monkeypatch, {first_pdf.name: [0.01], second_pdf.name: [0.02]})
     fund_map = tmp_path / "fund-map.json"
     out_dir = tmp_path / "scan-run"
     detail_path = out_dir / "scan-detail.csv"
-    target_args = ["--tree", str(manager_dir.parent)] if tree else [str(manager_dir)]
+    target_args = [str(manager_dir)] if layout == "manager" else ["--tree", str(tree_root)]
     scan_args = ["--scan", *target_args, "--output", str(out_dir), "--fund-map", str(fund_map)]
     valid_funds = [
         ("Atlas Fund A-1", ["atlas-a-1"]),
