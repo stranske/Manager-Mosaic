@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from manager_mosaic import extract_folder as extract_folder_module
+from manager_mosaic import run as run_module
 from manager_mosaic import scan
 from manager_mosaic.documents import WORKER_VERSION, group_by_content
 from manager_mosaic.run import main
@@ -137,9 +138,10 @@ def _write_valid_fact_set(
 
 def _install_fake_worker(
     monkeypatch: pytest.MonkeyPatch,
-    values_by_pdf_name: dict[str, list[float]],
+    values_by_pdf: dict[str, list[float]],
     *,
     no_text_names: set[str] | None = None,
+    pdf_root: Path | None = None,
 ) -> None:
     """Stub ``extract_folder._run_worker`` while exercising real discovery, hashing, and validation."""
     no_text = no_text_names or set()
@@ -166,7 +168,8 @@ def _install_fake_worker(
             extract_folder_module._write_result_json(doc_dir / "result.json", result)
             return 0, "", ""
 
-        fee_values = values_by_pdf_name.get(pdf_path.name, [])
+        pdf_key = pdf_path.relative_to(pdf_root).as_posix() if pdf_root else pdf_path.name
+        fee_values = values_by_pdf.get(pdf_key, [])
         _write_valid_fact_set(
             doc_dir / "dl",
             pdf_path=pdf_path,
@@ -239,6 +242,233 @@ def test_scan_line_for_real_memo_pair(
     assert (out_dir / "scan-detail.csv").is_file()
     assert (out_dir / "scan-errors.csv").is_file()
     assert not (out_dir / "funds").exists()
+
+
+@pytest.mark.parametrize("layout", ["manager", "tree", "multi-manager-tree"])
+@pytest.mark.parametrize("reuse_output", [False, True], ids=["fresh", "cached"])
+@pytest.mark.parametrize(
+    ("first_path", "second_path"),
+    [
+        ("atlas-a-1-2025-01-01.pdf", "atlas-a.1-2025-01-01.pdf"),
+        ("atlas-a-1/memo-2025-01-01.pdf", "atlas-a.1/memo-2025-01-01.pdf"),
+    ],
+    ids=["filename-fragments", "subfolder-fragments"],
+)
+def test_scan_rejects_fund_map_slug_collision(
+    layout: str,
+    reuse_output: bool,
+    first_path: str,
+    second_path: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tree_root = tmp_path / "managers"
+    manager_dir = tree_root / "Atlas"
+    second_manager_dir = (
+        tree_root / "Other Manager" if layout == "multi-manager-tree" else manager_dir
+    )
+    first_pdf = manager_dir / first_path
+    second_pdf = second_manager_dir / second_path
+    for pdf in (first_pdf, second_pdf):
+        pdf.parent.mkdir(parents=True, exist_ok=True)
+        pdf.write_bytes(_text_pdf(pdf.relative_to(tree_root).as_posix()))
+    monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
+    _install_fake_worker(
+        monkeypatch,
+        {
+            first_pdf.relative_to(tree_root).as_posix(): [0.01],
+            second_pdf.relative_to(tree_root).as_posix(): [0.02],
+        },
+        pdf_root=tree_root,
+    )
+    fund_map = tmp_path / "fund-map.json"
+    out_dir = tmp_path / "scan-run"
+    detail_path = out_dir / "scan-detail.csv"
+    target_args = [str(manager_dir)] if layout == "manager" else ["--tree", str(tree_root)]
+    scan_args = ["--scan", *target_args, "--output", str(out_dir), "--fund-map", str(fund_map)]
+    valid_funds = [
+        ("Atlas Fund A-1", ["atlas-a-1"]),
+        ("Atlas Fund A.1 Offshore", ["atlas-a.1"]),
+    ]
+    if reuse_output:
+        # Two entries with the exact same name may intentionally identify one fund.
+        _write_fund_map(
+            fund_map,
+            [("Atlas Fund A-1", ["atlas-a-1"]), ("Atlas Fund A-1", ["atlas-a.1"])],
+        )
+        assert main(scan_args) == 0
+        assert "of those disagreeing: 1;" in capsys.readouterr().out
+        previous_rows = _read_csv(detail_path)
+
+    _write_fund_map(
+        fund_map,
+        [("Atlas Fund A-1", ["atlas-a-1"]), ("Atlas Fund A.1", ["atlas-a.1"])],
+    )
+    exit_code = main(scan_args)
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert exit_code == 2
+    assert "Atlas Fund A-1" in captured.err
+    assert "Atlas Fund A.1" in captured.err
+    assert "fund:atlas_fund_a_1" in captured.err
+    if reuse_output:
+        assert _read_csv(detail_path) == previous_rows
+    else:
+        assert not out_dir.exists()
+
+    _write_fund_map(fund_map, valid_funds)
+    assert main(scan_args) == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; PDFs scanned: 2; skipped without a text layer: 0"
+    ]
+    rows = _read_csv(detail_path)
+    assert {row["entity_ref"]: row["values"] for row in rows} == {
+        "fund:atlas_fund_a_1": "[0.01]",
+        "fund:atlas_fund_a_1_offshore": "[0.02]",
+    }
+
+
+@pytest.mark.parametrize("tree", [False, True], ids=["manager", "tree"])
+@pytest.mark.parametrize("reuse_output", [False, True], ids=["fresh", "cached"])
+def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
+    tree: bool,
+    reuse_output: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "managers" / "Atlas Fund A"
+    manager_dir.mkdir(parents=True)
+    fees = {
+        "atlas-a-memo-2025-01-01.pdf": [0.01],
+        "atlas-a-report-2025-01-01.pdf": [0.01],
+        "atlas-b-memo-2025-01-01.pdf": [0.02],
+        "letter-2025-01-01.pdf": [0.015],
+        "update-2025-01-01.pdf": [0.02],
+    }
+    for filename in fees:
+        (manager_dir / filename).write_bytes(_text_pdf(filename))
+    monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
+    _install_fake_worker(monkeypatch, fees)
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json",
+        [("Atlas Fund A", ["atlas-a-"]), ("Atlas Fund B", ["atlas-b-"])],
+    )
+    out_dir = tmp_path / "scan-run"
+    target_args = ["--tree", str(manager_dir.parent)] if tree else [str(manager_dir)]
+    scan_args = ["--scan", *target_args, "--output", str(out_dir)]
+    if reuse_output:
+        # Populate the cache with manager-wide identities before applying the map.
+        assert main(scan_args) == 0
+        assert "of those disagreeing: 1;" in capsys.readouterr().out
+
+    mapped_scan_args = [*scan_args, "--fund-map", str(fund_map)]
+    assert main(mapped_scan_args) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 1; "
+        "of those disagreeing: 0; PDFs scanned: 5; skipped without a text layer: 0"
+    ]
+    assert "2 PDFs did not match the fund map" in captured.err
+    rows = _read_csv(out_dir / "scan-detail.csv")
+    unmapped = [row for row in rows if row["fund_basis"] == "unmapped"]
+    path_prefix = Path(manager_dir.name) if tree else Path()
+    assert {Path(row["paths"]): row["values"] for row in unmapped} == {
+        path_prefix / "letter-2025-01-01.pdf": "[0.015]",
+        path_prefix / "update-2025-01-01.pdf": "[0.02]",
+    }
+    assert len({row["entity_ref"] for row in unmapped}) == 2
+    assert {row["entity_ref"] for row in rows if row["fund_basis"] == "fund_map"} == {
+        "fund:atlas_fund_a",
+        "fund:atlas_fund_b",
+    }
+
+    _write_fund_map(
+        fund_map,
+        [
+            ("Atlas Fund A", ["atlas-a-", "letter-2025-01-01.pdf"]),
+            ("Atlas Fund B", ["atlas-b-", "update-2025-01-01.pdf"]),
+        ],
+    )
+    assert main(mapped_scan_args) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 2; "
+        "of those disagreeing: 1; PDFs scanned: 5; skipped without a text layer: 0"
+    ]
+    assert "did not match the fund map" not in captured.err
+    rows = _read_csv(out_dir / "scan-detail.csv")
+    assert {row["fund_basis"] for row in rows} == {"fund_map"}
+    assert {Path(row["paths"]): row["entity_ref"] for row in rows} == {
+        path_prefix / "atlas-a-memo-2025-01-01.pdf": "fund:atlas_fund_a",
+        path_prefix / "atlas-a-report-2025-01-01.pdf": "fund:atlas_fund_a",
+        path_prefix / "atlas-b-memo-2025-01-01.pdf": "fund:atlas_fund_b",
+        path_prefix / "letter-2025-01-01.pdf": "fund:atlas_fund_a",
+        path_prefix / "update-2025-01-01.pdf": "fund:atlas_fund_b",
+    }
+
+
+@pytest.mark.parametrize("tree", [False, True], ids=["manager", "tree"])
+def test_scan_reports_no_disagreement_when_all_pdfs_are_unmapped(
+    tree: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scan_root = tmp_path / "managers" if tree else tmp_path / "Atlas"
+    manager_dir = scan_root / "Atlas" if tree else scan_root
+    first_pdf = manager_dir / "packet-1" / "report-2025-01-01.pdf"
+    second_pdf = manager_dir / "packet-2" / "report-2025-01-01.pdf"
+    fees = {first_pdf: 0.01, second_pdf: 0.02}
+    for pdf, fee in fees.items():
+        pdf.parent.mkdir(parents=True)
+        pdf.write_bytes(_text_pdf(f"Management fee {fee:.2%}"))
+    copy_dir = scan_root / "Other Manager" if tree else manager_dir / "packet-3"
+    copy_dir.mkdir()
+    copy_path = copy_dir / first_pdf.name
+    shutil.copyfile(first_pdf, copy_path)
+    fees[copy_path] = fees[first_pdf]
+    monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
+    _install_fake_worker(
+        monkeypatch,
+        {pdf.relative_to(scan_root).as_posix(): [fee] for pdf, fee in fees.items()},
+        pdf_root=scan_root,
+    )
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json",
+        [("Atlas Fund A", ["atlas-a-"]), ("Atlas Fund B", ["atlas-b-"])],
+    )
+    out_dir = tmp_path / "scan-run"
+
+    target_args = ["--tree", str(scan_root)] if tree else [str(scan_root)]
+    assert (
+        main(["--scan", *target_args, "--output", str(out_dir), "--fund-map", str(fund_map)]) == 0
+    )
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; PDFs scanned: 2; skipped without a text layer: 0"
+    ]
+    assert "2 PDFs did not match the fund map" in captured.err
+    rows = _read_csv(out_dir / "scan-detail.csv")
+    assert {
+        tuple(Path(path) for path in row["paths"].split("; ")): (row["fund_basis"], row["values"])
+        for row in rows
+    } == {
+        (first_pdf.relative_to(scan_root), copy_path.relative_to(scan_root)): (
+            "unmapped",
+            "[0.01]",
+        ),
+        (second_pdf.relative_to(scan_root),): ("unmapped", "[0.02]"),
+    }
+    assert len({row["entity_ref"] for row in rows}) == len(rows) == 2
 
 
 def test_zero_is_printed_not_omitted(

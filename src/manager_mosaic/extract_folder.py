@@ -16,6 +16,7 @@ from typing import Any, cast
 
 from manager_mosaic.documents import (
     WORKER_VERSION,
+    _validate_fund_map,
     find_pdfs,
     group_by_content,
     load_fund_map,
@@ -420,6 +421,8 @@ def extract_folder(
     if not pdfs:
         raise _NoPdfsFoundError(f"no PDF files under {manager_path}")
 
+    if fund_map is not None:
+        _validate_fund_map(fund_map)
     grouped = group_by_content(pdfs)
     mark_output = output_path != manager_path and _is_reusable_output_dir(output_path)
     documents_root = output_path / _DOCUMENTS_DIR
@@ -453,6 +456,10 @@ def extract_folder(
             fund_map,
             default_entity_ref=default_entity_ref,
         )
+        if entity_ref is None:
+            # Use the PDF's identity so unmapped PDFs cannot form a fund comparison.
+            # The dot keeps these references distinct from name-based fund slugs.
+            entity_ref = f"fund:unresolved_pdf.{sha256}"
         as_of, as_of_basis = resolve_as_of_for_document(
             first_path,
             relative,

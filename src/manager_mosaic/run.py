@@ -854,6 +854,7 @@ def run_scan(
     return {
         "counts": (n, d, m, k),
         "line": scan.format_line(n, d, m, k),
+        "unmapped_documents": sum(doc.get("fund_basis") == "unmapped" for doc in documents),
         "errors": errors,
         "detail_path": detail_path,
         "errors_path": errors_path,
@@ -939,6 +940,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("no fund map: each manager folder is counted as one fund", file=sys.stderr)
         else:
             print(f"fund map: {args.fund_map}", file=sys.stderr)
+            if unmapped := result["unmapped_documents"]:
+                print(
+                    f"warning: {unmapped} PDFs did not match the fund map; "
+                    "see scan-detail.csv for the paths to map",
+                    file=sys.stderr,
+                )
         print(f"errors: {len(result['errors'])}", file=sys.stderr)
         print(f"detail: {result['detail_path']}", file=sys.stderr)
         if result["readable_documents"] == 0:
