@@ -414,34 +414,41 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
     }
 
 
+@pytest.mark.parametrize("tree", [False, True], ids=["manager", "tree"])
 def test_scan_reports_no_disagreement_when_all_pdfs_are_unmapped(
+    tree: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    manager_dir = tmp_path / "Atlas"
-    fees = {
-        "packet-1/report-2025-01-01.pdf": [0.01],
-        "packet-2/report-2025-01-01.pdf": [0.02],
-    }
-    for relative_path, (fee,) in fees.items():
-        pdf = manager_dir / relative_path
+    scan_root = tmp_path / "managers" if tree else tmp_path / "Atlas"
+    manager_dir = scan_root / "Atlas" if tree else scan_root
+    first_pdf = manager_dir / "packet-1" / "report-2025-01-01.pdf"
+    second_pdf = manager_dir / "packet-2" / "report-2025-01-01.pdf"
+    fees = {first_pdf: 0.01, second_pdf: 0.02}
+    for pdf, fee in fees.items():
         pdf.parent.mkdir(parents=True)
         pdf.write_bytes(_text_pdf(f"Management fee {fee:.2%}"))
-    copy_path = manager_dir / "packet-3" / "report-2025-01-01.pdf"
-    copy_path.parent.mkdir()
-    shutil.copyfile(manager_dir / "packet-1" / "report-2025-01-01.pdf", copy_path)
+    copy_dir = scan_root / "Other Manager" if tree else manager_dir / "packet-3"
+    copy_dir.mkdir()
+    copy_path = copy_dir / first_pdf.name
+    shutil.copyfile(first_pdf, copy_path)
+    fees[copy_path] = fees[first_pdf]
     monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
-    _install_fake_worker(monkeypatch, fees, pdf_root=manager_dir)
+    _install_fake_worker(
+        monkeypatch,
+        {pdf.relative_to(scan_root).as_posix(): [fee] for pdf, fee in fees.items()},
+        pdf_root=scan_root,
+    )
     fund_map = _write_fund_map(
         tmp_path / "fund-map.json",
         [("Atlas Fund A", ["atlas-a-"]), ("Atlas Fund B", ["atlas-b-"])],
     )
     out_dir = tmp_path / "scan-run"
 
+    target_args = ["--tree", str(scan_root)] if tree else [str(scan_root)]
     assert (
-        main(["--scan", str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)])
-        == 0
+        main(["--scan", *target_args, "--output", str(out_dir), "--fund-map", str(fund_map)]) == 0
     )
 
     captured = capsys.readouterr()
@@ -455,11 +462,11 @@ def test_scan_reports_no_disagreement_when_all_pdfs_are_unmapped(
         tuple(Path(path) for path in row["paths"].split("; ")): (row["fund_basis"], row["values"])
         for row in rows
     } == {
-        (Path("packet-1/report-2025-01-01.pdf"), Path("packet-3/report-2025-01-01.pdf")): (
+        (first_pdf.relative_to(scan_root), copy_path.relative_to(scan_root)): (
             "unmapped",
             "[0.01]",
         ),
-        (Path("packet-2/report-2025-01-01.pdf"),): ("unmapped", "[0.02]"),
+        (second_pdf.relative_to(scan_root),): ("unmapped", "[0.02]"),
     }
     assert len({row["entity_ref"] for row in rows}) == len(rows) == 2
 
