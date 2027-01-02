@@ -242,13 +242,15 @@ def test_scan_line_for_real_memo_pair(
     assert not (out_dir / "funds").exists()
 
 
+@pytest.mark.parametrize("tree", [False, True], ids=["manager", "tree"])
 def test_scan_rejects_fund_map_slug_collision(
+    tree: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    manager_dir = tmp_path / "Atlas"
-    manager_dir.mkdir()
+    manager_dir = tmp_path / "managers" / "Atlas"
+    manager_dir.mkdir(parents=True)
     first_pdf = "atlas-a-1-2025-01-01.pdf"
     second_pdf = "atlas-a.1-2025-01-01.pdf"
     (manager_dir / first_pdf).write_bytes(_text_pdf("Atlas Fund A-1 fee"))
@@ -261,8 +263,9 @@ def test_scan_rejects_fund_map_slug_collision(
     )
     out_dir = tmp_path / "scan-run"
 
+    target_args = ["--tree", str(manager_dir.parent)] if tree else [str(manager_dir)]
     exit_code = main(
-        ["--scan", str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)]
+        ["--scan", *target_args, "--output", str(out_dir), "--fund-map", str(fund_map)]
     )
 
     captured = capsys.readouterr()
@@ -274,7 +277,9 @@ def test_scan_rejects_fund_map_slug_collision(
     assert not out_dir.exists()
 
 
+@pytest.mark.parametrize("reuse_output", [False, True], ids=["fresh", "cached"])
 def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
+    reuse_output: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -297,11 +302,13 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
         [("Atlas Fund A", ["atlas-a-"]), ("Atlas Fund B", ["atlas-b-"])],
     )
     out_dir = tmp_path / "scan-run"
+    scan_args = ["--scan", str(manager_dir), "--output", str(out_dir)]
+    if reuse_output:
+        # Populate the cache with manager-wide identities before applying the map.
+        assert main(scan_args) == 0
+        assert "of those disagreeing: 1;" in capsys.readouterr().out
 
-    assert (
-        main(["--scan", str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)])
-        == 0
-    )
+    assert main([*scan_args, "--fund-map", str(fund_map)]) == 0
 
     captured = capsys.readouterr()
     assert captured.out.splitlines() == [
