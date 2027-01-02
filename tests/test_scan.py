@@ -264,9 +264,8 @@ def test_scan_rejects_fund_map_slug_collision(
     out_dir = tmp_path / "scan-run"
 
     target_args = ["--tree", str(manager_dir.parent)] if tree else [str(manager_dir)]
-    exit_code = main(
-        ["--scan", *target_args, "--output", str(out_dir), "--fund-map", str(fund_map)]
-    )
+    scan_args = ["--scan", *target_args, "--output", str(out_dir), "--fund-map", str(fund_map)]
+    exit_code = main(scan_args)
 
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -275,6 +274,23 @@ def test_scan_rejects_fund_map_slug_collision(
     assert "Atlas Fund A.1" in captured.err
     assert "fund:atlas_fund_a_1" in captured.err
     assert not out_dir.exists()
+
+    _write_fund_map(
+        fund_map,
+        [("Atlas Fund A-1", ["atlas-a-1"]), ("Atlas Fund A.1 Offshore", ["atlas-a.1"])],
+    )
+
+    assert main(scan_args) == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; PDFs scanned: 2; skipped without a text layer: 0"
+    ]
+    rows = _read_csv(out_dir / "scan-detail.csv")
+    assert {row["entity_ref"]: row["values"] for row in rows} == {
+        "fund:atlas_fund_a_1": "[0.01]",
+        "fund:atlas_fund_a_1_offshore": "[0.02]",
+    }
 
 
 @pytest.mark.parametrize("reuse_output", [False, True], ids=["fresh", "cached"])
