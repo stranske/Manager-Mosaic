@@ -428,6 +428,9 @@ def test_scan_reports_no_disagreement_when_all_pdfs_are_unmapped(
         pdf = manager_dir / relative_path
         pdf.parent.mkdir(parents=True)
         pdf.write_bytes(_text_pdf(f"Management fee {fee:.2%}"))
+    copy_path = manager_dir / "packet-3" / "report-2025-01-01.pdf"
+    copy_path.parent.mkdir()
+    shutil.copyfile(manager_dir / "packet-1" / "report-2025-01-01.pdf", copy_path)
     monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
     _install_fake_worker(monkeypatch, fees, pdf_root=manager_dir)
     fund_map = _write_fund_map(
@@ -448,11 +451,17 @@ def test_scan_reports_no_disagreement_when_all_pdfs_are_unmapped(
     ]
     assert "2 PDFs did not match the fund map" in captured.err
     rows = _read_csv(out_dir / "scan-detail.csv")
-    assert {Path(row["paths"]): (row["fund_basis"], row["values"]) for row in rows} == {
-        Path(relative_path): ("unmapped", json.dumps(values))
-        for relative_path, values in fees.items()
+    assert {
+        tuple(Path(path) for path in row["paths"].split("; ")): (row["fund_basis"], row["values"])
+        for row in rows
+    } == {
+        (Path("packet-1/report-2025-01-01.pdf"), Path("packet-3/report-2025-01-01.pdf")): (
+            "unmapped",
+            "[0.01]",
+        ),
+        (Path("packet-2/report-2025-01-01.pdf"),): ("unmapped", "[0.02]"),
     }
-    assert len({row["entity_ref"] for row in rows}) == 2
+    assert len({row["entity_ref"] for row in rows}) == len(rows) == 2
 
 
 def test_zero_is_printed_not_omitted(
