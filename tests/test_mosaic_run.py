@@ -340,6 +340,64 @@ def test_unreadable_result_json_is_a_document_error(
     assert expected_message in captured.err
 
 
+_CORRUPT_RESULTS = {"non_object": b"[]", "invalid_json": b"{invalid", "invalid_utf8": b"{\xff}"}
+
+
+@pytest.mark.parametrize("corrupt", _CORRUPT_RESULTS.values(), ids=_CORRUPT_RESULTS.keys())
+def test_corrupt_cached_result_does_not_publish_old_fund_facts(
+    corrupt: bytes,
+    completed_two_fund_run: tuple[list[str], Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Facts cached for one fund must be re-extracted, not shown under a new fund's title."""
+    argv, out_dir = completed_two_fund_run
+    doc_dir = out_dir / "documents" / RI_SHA
+    (doc_dir / "result.json").write_bytes(corrupt)
+    _write_fund_map(
+        tmp_path / "fund-map.json", [("Gamma Fund", ["alpha"]), ("Beta Fund", ["beta"])]
+    )
+
+    assert main(argv) == 0
+
+    assert _stdout_counts(capsys)["pages_written"] == 2
+    facts = [
+        fact
+        for facts_path in doc_dir.glob("*/facts.json")
+        for fact in json.loads(facts_path.read_text(encoding="utf-8"))["facts"]
+    ]
+    assert {fact["entity_ref"] for fact in facts} == {"fund:gamma_fund"}
+    result = json.loads((doc_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["entity_ref"] == "fund:gamma_fund"
+
+
+@pytest.mark.parametrize("corrupt", _CORRUPT_RESULTS.values(), ids=_CORRUPT_RESULTS.keys())
+def test_corrupt_result_json_withholds_only_its_own_document(
+    corrupt: bytes,
+    completed_two_fund_run: tuple[list[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A result that is unusable after extraction is reported and the other funds still render."""
+    argv, out_dir = completed_two_fund_run
+    (out_dir / "documents" / RI_SHA / "result.json").write_bytes(corrupt)
+    (out_dir / "run-summary.json").unlink()
+    monkeypatch.setattr(
+        run_module, "extract_folder", lambda *_, **__: {"documents": 2, "no_text_layer": 0}
+    )
+
+    assert main(argv) == 1
+
+    assert _stdout_counts(capsys)["pages_written"] == 1
+    summary = json.loads((out_dir / "run-summary.json").read_text(encoding="utf-8"))
+    [error] = summary["document_errors"]
+    assert error["sha256"] == RI_SHA
+    assert error["stage"] == "read_facts"
+    assert "result.json" in error["message"]
+    assert not (out_dir / "funds" / "alpha_fund" / "alpha_fund.html").exists()
+    assert (out_dir / "funds" / "beta_fund" / "beta_fund.html").is_file()
+
+
 @pytest.mark.parametrize("failed_status", ["error", "entity_ref_mismatch"])
 def test_one_producer_error_with_other_empty_facts_is_a_document_error(
     failed_status: str,
