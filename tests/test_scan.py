@@ -243,6 +243,7 @@ def test_scan_line_for_real_memo_pair(
 
 
 @pytest.mark.parametrize("tree", [False, True], ids=["manager", "tree"])
+@pytest.mark.parametrize("reuse_output", [False, True], ids=["fresh", "cached"])
 @pytest.mark.parametrize(
     ("first_path", "second_path"),
     [
@@ -253,6 +254,7 @@ def test_scan_line_for_real_memo_pair(
 )
 def test_scan_rejects_fund_map_slug_collision(
     tree: bool,
+    reuse_output: bool,
     first_path: str,
     second_path: str,
     tmp_path: Path,
@@ -267,14 +269,25 @@ def test_scan_rejects_fund_map_slug_collision(
         pdf.write_bytes(_text_pdf(pdf.relative_to(manager_dir).as_posix()))
     monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
     _install_fake_worker(monkeypatch, {first_pdf.name: [0.01], second_pdf.name: [0.02]})
-    fund_map = _write_fund_map(
-        tmp_path / "fund-map.json",
-        [("Atlas Fund A-1", ["atlas-a-1"]), ("Atlas Fund A.1", ["atlas-a.1"])],
-    )
+    fund_map = tmp_path / "fund-map.json"
     out_dir = tmp_path / "scan-run"
-
+    detail_path = out_dir / "scan-detail.csv"
     target_args = ["--tree", str(manager_dir.parent)] if tree else [str(manager_dir)]
     scan_args = ["--scan", *target_args, "--output", str(out_dir), "--fund-map", str(fund_map)]
+    valid_funds = [
+        ("Atlas Fund A-1", ["atlas-a-1"]),
+        ("Atlas Fund A.1 Offshore", ["atlas-a.1"]),
+    ]
+    if reuse_output:
+        _write_fund_map(fund_map, valid_funds)
+        assert main(scan_args) == 0
+        capsys.readouterr()
+        previous_rows = _read_csv(detail_path)
+
+    _write_fund_map(
+        fund_map,
+        [("Atlas Fund A-1", ["atlas-a-1"]), ("Atlas Fund A.1", ["atlas-a.1"])],
+    )
     exit_code = main(scan_args)
 
     captured = capsys.readouterr()
@@ -283,20 +296,19 @@ def test_scan_rejects_fund_map_slug_collision(
     assert "Atlas Fund A-1" in captured.err
     assert "Atlas Fund A.1" in captured.err
     assert "fund:atlas_fund_a_1" in captured.err
-    assert not out_dir.exists()
+    if reuse_output:
+        assert _read_csv(detail_path) == previous_rows
+    else:
+        assert not out_dir.exists()
 
-    _write_fund_map(
-        fund_map,
-        [("Atlas Fund A-1", ["atlas-a-1"]), ("Atlas Fund A.1 Offshore", ["atlas-a.1"])],
-    )
-
+    _write_fund_map(fund_map, valid_funds)
     assert main(scan_args) == 0
 
     assert capsys.readouterr().out.splitlines() == [
         "funds with a management fee stated in two or more documents: 0; "
         "of those disagreeing: 0; PDFs scanned: 2; skipped without a text layer: 0"
     ]
-    rows = _read_csv(out_dir / "scan-detail.csv")
+    rows = _read_csv(detail_path)
     assert {row["entity_ref"]: row["values"] for row in rows} == {
         "fund:atlas_fund_a_1": "[0.01]",
         "fund:atlas_fund_a_1_offshore": "[0.02]",
