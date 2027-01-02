@@ -283,9 +283,13 @@ def test_scan_rejects_fund_map_slug_collision(
         ("Atlas Fund A.1 Offshore", ["atlas-a.1"]),
     ]
     if reuse_output:
-        _write_fund_map(fund_map, valid_funds)
+        # Two entries with the exact same name may intentionally identify one fund.
+        _write_fund_map(
+            fund_map,
+            [("Atlas Fund A-1", ["atlas-a-1"]), ("Atlas Fund A-1", ["atlas-a.1"])],
+        )
         assert main(scan_args) == 0
-        capsys.readouterr()
+        assert "of those disagreeing: 1;" in capsys.readouterr().out
         previous_rows = _read_csv(detail_path)
 
     _write_fund_map(
@@ -398,6 +402,43 @@ def test_scan_keeps_unmatched_pdfs_out_of_fund_comparisons(
         path_prefix / "atlas-b-memo-2025-01-01.pdf": "fund:atlas_fund_b",
         path_prefix / "letter-2025-01-01.pdf": "fund:atlas_fund_a",
         path_prefix / "update-2025-01-01.pdf": "fund:atlas_fund_b",
+    }
+
+
+def test_scan_reports_no_disagreement_when_all_pdfs_are_unmapped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manager_dir = tmp_path / "Atlas"
+    manager_dir.mkdir()
+    letter = "letter-2025-01-01.pdf"
+    report = "report-2025-01-01.pdf"
+    (manager_dir / letter).write_bytes(_text_pdf("Management fee 1.00%"))
+    (manager_dir / report).write_bytes(_text_pdf("Management fee 2.00%"))
+    monkeypatch.setattr(run_module, "_runner_preflight_message", lambda: None)
+    _install_fake_worker(monkeypatch, {letter: [0.01], report: [0.02]})
+    fund_map = _write_fund_map(
+        tmp_path / "fund-map.json",
+        [("Atlas Fund A", ["atlas-a-"]), ("Atlas Fund B", ["atlas-b-"])],
+    )
+    out_dir = tmp_path / "scan-run"
+
+    assert (
+        main(["--scan", str(manager_dir), "--output", str(out_dir), "--fund-map", str(fund_map)])
+        == 0
+    )
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "funds with a management fee stated in two or more documents: 0; "
+        "of those disagreeing: 0; PDFs scanned: 2; skipped without a text layer: 0"
+    ]
+    assert "2 PDFs did not match the fund map" in captured.err
+    rows = _read_csv(out_dir / "scan-detail.csv")
+    assert {row["paths"]: (row["fund_basis"], row["values"]) for row in rows} == {
+        letter: ("unmapped", "[0.01]"),
+        report: ("unmapped", "[0.02]"),
     }
 
 
